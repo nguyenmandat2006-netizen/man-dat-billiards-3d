@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mẫn Đạt · Kiểm tra đồ họa</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #121b18; color: #eee9dd; font: 600 17px system-ui, sans-serif; }
+  canvas { display: block; }
+  #labels { position: absolute; inset: 0; display: grid; grid-template: repeat(2, 1fr)/repeat(3, 1fr); pointer-events: none; }
+  #labels span { place-self: end start; padding: 8px 14px; margin: 0 0 18px 18px; border-radius: 5px; background: #121b18e8; }
+</style>
+</head>
+<body>
+<div id="labels" hidden></div>
+<script type="module" src="./visuals.ts"></script>
+</body>
+</html>
