@@ -63,7 +63,8 @@ export function automaticCall(s: RuleState, balls: Ball[], t: Table, shot: Shot)
   return pocket < 0 ? null : { ball: hit.ball.id, pocket };
 }
 
-export function judge(s: RuleState, before: Ball[], events: Event[], called: Call, push: boolean, after = before): Outcome {
+export function judge(s: RuleState, before: Ball[], events: Event[], called: Call, push: boolean, after = before,
+  pointTarget = MODES[s.mode].target): Outcome {
   const a = s.turn, b = opponent(a), id = cueId(s);
   const next: RuleState = { ...s, groups: [...s.groups], scores: [...s.scores], fouls: [...s.fouls],
     opening: false, pushAvailable: false, pushReturn: false, placement: null, libreInside: -1, breakChoice: null };
@@ -113,7 +114,7 @@ export function judge(s: RuleState, before: Ball[], events: Event[], called: Cal
       next.libreInside = stayed ? endZone : -1;
       keep = true;
       result.message = '+1 điểm';
-      if (next.scores[a] >= MODES[s.mode].target) next.winner = a;
+      if (next.scores[a] >= pointTarget) next.winner = a;
     } else if (hit.size === 2 && s.mode === 'three') {
       result.message = 'Chưa đủ 3 băng trước bi mục tiêu thứ hai';
     }

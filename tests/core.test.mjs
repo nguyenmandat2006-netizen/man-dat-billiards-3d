@@ -372,6 +372,16 @@ test('Libre counts both objects and enforces escape from the corner', () => {
   assert.equal(judge(state, balls, [hit(1), { kind: 'zone-exit', id: 2, other: x, strength: 0 }, hit(2)], null, false).point, 1);
 });
 
+test('An offline carom point target changes when the match ends without changing points per shot', () => {
+  const balls = rack('libre');
+  const state = { ...initial('libre'), opening: false, scores: [2, 0] };
+  const events = [hit(1), hit(2)];
+  const result = judge(state, balls, events, null, false, balls, 3);
+  assert.equal(result.point, 1);
+  assert.equal(result.next.winner, 0);
+  assert.equal(judge(state, balls, events, null, false).next.winner, null);
+});
+
 test('Three cushion counts only cue rails before the second object; respots escaped balls', () => {
   assert.equal(evaluate('three', [rail(0), hit(1), rail(0), rail(0), hit(2)]).point, 1);
   assert.equal(evaluate('three', [hit(1), rail(0), rail(0), rail(2), hit(2), rail(0)]).point, 0);

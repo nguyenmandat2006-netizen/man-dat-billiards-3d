@@ -9,7 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const profile = await mkdtemp(join(tmpdir(), 'md-billiards-edge-'));
-const contentTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.mp3': 'audio/mpeg' };
+const contentTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.mp3': 'audio/mpeg',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.webp': 'image/webp' };
 const server = createServer(async (req, res) => {
   try {
     const prefix = '/billiards/';
@@ -63,7 +64,14 @@ try {
   });
   const cdp = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++messageId;
-    callbacks.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      callbacks.delete(id);
+      reject(new Error('Browser command timed out: ' + method));
+    }, 45000);
+    callbacks.set(id, {
+      resolve(value) { clearTimeout(timer); resolve(value); },
+      reject(error) { clearTimeout(timer); reject(error); },
+    });
     socket.send(JSON.stringify({ id, method, params }));
   });
   const ev = async expression => {
@@ -102,6 +110,15 @@ try {
   });
   const tablePoint = (x, z, isCarom = false) => ev(`(() => {
     const r = document.querySelector('canvas').getBoundingClientRect();
+    const fov = Math.tan(42 * Math.PI / 360);
+    if (document.documentElement.classList.contains('mobile-game')) {
+      const portrait = r.width < r.height;
+      const w = ${isCarom ? '1.595' : '1.467'}, h = ${isCarom ? '.885' : '.824'};
+      const fit = Math.max((portrait ? h : w) / (r.width / r.height), portrait ? w : h);
+      const scale = r.height / (2 * (fit + (.06 - ${isCarom ? '.03075' : '.028575'}) * fov));
+      return { x: r.left + r.width / 2 + (portrait ? (${z}) : (${x})) * scale,
+        y: r.top + r.height / 2 + (portrait ? -(${x}) : (${z})) * scale, id: 2 };
+    }
     const distance = JSON.parse(localStorage.getItem('md-options-v1'))?.distance ?? 1.44;
     const halfHeight = Math.max(${isCarom ? '1.70' : '1.55'} / (r.width / r.height), ${isCarom ? '.96' : '.885'}) * (.70 + .21 * distance);
     const ballPlane = halfHeight - Math.tan(42 * Math.PI / 360) * ${isCarom ? '.03075' : '.028575'};
@@ -145,8 +162,9 @@ try {
   const desktopHeight = process.env.BILLIARDS_SCREENSHOT ? 850 : 670;
   await setting(desktopWidth, desktopHeight, false);
   await cdp('Page.navigate', { url: origin });
-  await until(() => ev('Boolean(document.querySelector("canvas"))'), 'WebGL canvas');
-  await waitStatus('Chọn vị trí bi chủ');
+  await until(() => ev('!!document.querySelector("#lobby-eight").onclick'), 'lobby ready');
+  assert.equal(await ev('document.body.classList.contains("at-lobby")'), true);
+  assert.equal(await ev('document.querySelector("canvas") === null'), true);
   browserChecks: {
   if (process.env.BILLIARDS_VISUALS_ONLY === '1') break browserChecks;
   await ev(`(() => {
@@ -197,6 +215,11 @@ try {
       }
     };
   })()`);
+  await click('lobby-eight');
+  await ev('document.querySelector("#start-form").requestSubmit()');
+  await until(() => ev('!document.body.classList.contains("at-lobby")'), 'entered a match from the lobby');
+  await until(() => ev('Boolean(document.querySelector("canvas"))'), 'WebGL canvas');
+  await waitStatus('Chọn vị trí bi chủ');
   await screenshot('-high');
   await setting(930, 670, false);
   await click('settings');
@@ -218,8 +241,7 @@ try {
   assert.equal(await powerLocked(), true);
   const opening = await tablePoint(-.88, .01);
   const outsideKitchen = await tablePoint(0, -.09);
-  await dragPoint('down', opening, false);
-  await waitStatus('Vị trí hợp lệ');
+  await checkDrag(opening, opening, false, 'Vị trí hợp lệ');
   await dragPoint('move', outsideKitchen, false);
   await waitStatus('Vị trí không hợp lệ');
   await screenshot('-invalid');
@@ -239,10 +261,23 @@ try {
   assert.equal(await cameraLabel(), 'Góc ngắm');
   assert.equal(await powerLocked(), false);
   await screenshot();
-  const desktop = await getSlider();
-  await mouse('mousePressed', desktop.x, desktop.y);
-  await mouse('mouseMoved', desktop.x, desktop.y + desktop.h * .50);
-  await until(async () => (await percent()) >= 45 && (await percent()) <= 60, 'mouse pull reaches approximately 50%');
+  let desktop = await getSlider();
+  for (let attempt = 0; ; attempt++) {
+    await mouse('mousePressed', desktop.x, desktop.y);
+    await rendered();
+    await mouse('mouseMoved', desktop.x, desktop.y + desktop.h * .50);
+    try {
+      await until(async () => (await percent()) >= 45 && (await percent()) <= 60, 'mouse pull reaches approximately 50%', 1800);
+      break;
+    } catch (error) {
+      const hit = await ev(`document.elementFromPoint(${desktop.x}, ${desktop.y})?.outerHTML.slice(0, 180)`);
+      if (attempt === 2 || (await percent()) !== 0) throw new Error(error.message + ' hit: ' + hit +
+        ' input: ' + JSON.stringify(await ev('window.inputAudit?.slice(-12)')));
+      await mouse('mouseReleased', desktop.x, desktop.y);
+      await rendered();
+      desktop = await getSlider();
+    }
+  }
   await mouse('mouseMoved', desktop.x, desktop.y);
   await mouse('mouseReleased', desktop.x, desktop.y);
   assert.equal(await status(), 'Lượt của bạn');
@@ -277,7 +312,39 @@ try {
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await newMatch('three', true);
   await waitStatus('Luyện tập');
-  assert.equal(await ev('document.querySelector("h1").textContent'), 'Bida 3 băng');
+  await until(() => ev('document.documentElement.classList.contains("mobile-game")'), 'mobile gaming HUD');
+  for (const [width, height] of [[667, 375], [932, 430], [390, 844], [844, 390]]) {
+    await setting(width, height, true);
+    await rendered();
+    const layout = await ev(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const c = box('canvas'), slider = box('#power'), spin = box('#spin'),
+        score = box('#scoreboard'), arena = box('#arena'), turn = box('.turn-note');
+      return { fit: c.left >= spin.right && c.right <= slider.left && c.top >= score.bottom &&
+        c.bottom <= turn.top && Math.abs(arena.height - innerHeight) < 2,
+        rotate: getComputedStyle(document.querySelector('.rotate-guide')).display !== 'none' &&
+          box('.rotate-guide').bottom <= c.top,
+        scroll: document.documentElement.scrollHeight - innerHeight };
+    })()`);
+    assert.deepEqual(layout, { fit: true, rotate: width < height, scroll: 0 });
+  }
+  await click('mobile-settings');
+  await ev('document.querySelector("#touch-sensitivity").value = "1.4"');
+  await click('save-prefs');
+  assert.equal(await ev('JSON.parse(localStorage.getItem("md-options-v1")).touchSensitivity'), 1.4);
+  await click('mobile-pause');
+  await click('pause-home');
+  assert.equal(await ev('document.body.classList.contains("at-lobby")'), true);
+  await click('lobby-shop');
+  await ev('document.querySelector(\'[name="cloth"][value="1"]\').checked = true');
+  await ev('document.querySelector("#shop-form").requestSubmit()');
+  assert.equal(await ev('JSON.parse(localStorage.getItem("md-appearance-v1")).cloth'), 1);
+  await click('lobby-shop');
+  await ev('document.querySelector(\'[name="cloth"][value="0"]\').checked = true');
+  await ev('document.querySelector("#shop-form").requestSubmit()');
+  await click('lobby-resume');
+  await waitStatus('Luyện tập');
+  assert.equal(await ev('document.querySelector("#mode-title").textContent'), 'Bida 3 băng');
   const point = (x, id) => ({ x, y: 194, id });
   await touch('touchStart', [point(340, 0)]);
   await touch('touchStart', [point(340, 0), point(450, 1)]);
@@ -313,9 +380,13 @@ try {
   console.log('Touch. Single release shot, running Web Audio, landscape emulation with software WebGL at ~' + sample.result.value + ' FPS.');
 
   await newMatch('libre', true);
-  assert.equal(await ev('document.querySelector("h1").textContent'), 'Bida Libre');
+  assert.equal(await ev('document.querySelector("#mode-title").textContent'), 'Bida Libre');
   await click('camera');
-  assert.equal(await ev('document.querySelector("#camera-label").textContent'), 'Toàn bàn');
+  assert.equal(await cameraLabel(), 'Góc chéo');
+  await click('camera');
+  assert.equal(await cameraLabel(), 'Góc ngắm');
+  await click('camera');
+  assert.equal(await cameraLabel(), 'Toàn bàn');
   await screenshot('-top');
   await click('guide');
   assert.equal(await ev('document.querySelector("#guide").getAttribute("aria-pressed")'), 'false');
@@ -339,9 +410,10 @@ try {
       await dragPoint('up', point, mobile);
       await waitStatus('Chọn vị trí bi chủ');
       assert.equal(await powerLocked(), true);
+      if (mobile) assert.equal(await ev('document.querySelector("#power").getBoundingClientRect().width'), 0);
       await click('place-confirm');
       assert.equal(await status(), 'Luyện tập', 'placement at ' + [x, z] + ' on ' + (mobile ? 'mobile' : 'desktop'));
-      assert.equal(await ev('document.querySelector("#camera-label").textContent'), 'Góc ngắm');
+      assert.equal(await cameraLabel(), mobile ? 'Toàn bàn' : 'Góc ngắm');
       if ([0, 4, 8].includes(i)) await screenshot(`-${mobile ? 'touch' : 'mouse'}-${i}`);
     }
     console.log((mobile ? 'Mobile touch' : 'Desktop mouse') + '. Aim view after placing the cue ball by all four rails, all four corners and back at the center.');
@@ -355,7 +427,7 @@ try {
   await rendered();
   await verifyAroundTable(false);
   await newMatch('nine');
-  assert.equal(await ev('document.querySelector("h1").textContent'), 'Bida lỗ 9 bi');
+  assert.equal(await ev('document.querySelector("#mode-title").textContent'), 'Bida lỗ 9 bi');
   await click('place-confirm');
   assert.equal(await ev('document.querySelector("#target-label").textContent'), 'Bi mục tiêu · 1');
   await rendered();
@@ -390,7 +462,7 @@ try {
   await screenshot('-ball-in-hand');
   await click('place-confirm');
   await waitStatus('Lượt của bạn');
-  assert.equal(await cameraLabel(), 'Góc ngắm');
+  assert.equal(await cameraLabel(), 'Toàn bàn');
   assert.equal(await powerLocked(), false);
   console.log('Pool placement. Head string, valid drag and retry, opponent foul, occupied/pocket/rail rejection, power unlock only after confirmation.');
   assert.equal(await ev('document.documentElement.scrollWidth <= window.innerWidth'), true);
@@ -416,7 +488,14 @@ try {
       await until(() => ev('!document.querySelector("dialog").open'), 'settings closed for screenshot');
     };
     const pocketsOnly = process.env.BILLIARDS_POCKETS_ONLY === '1';
+    const mobileShots = process.env.BILLIARDS_MOBILE_SHOTS === '1';
     if (!pocketsOnly) {
+    await setting(844, 390, true);
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await cdp('Page.navigate', { url: origin });
+    await until(() => ev('!!document.querySelector("#lobby-eight").onclick && document.body.classList.contains("at-lobby")'), 'landscape lobby');
+    await save('17-sanh-chinh-mobile');
+    if (!mobileShots) {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
     await setting(1280, 800, false);
     await newMatch('eight');
@@ -455,9 +534,19 @@ try {
     await newMatch('three', true);
     await save('05-carom-3-bang-ngang-goc-ngam');
     }
+    await setting(667, 375, true);
+    await newMatch('eight');
+    await save('14-mobile-ngang-dat-bi');
+    await click('place-confirm');
+    await save('15-mobile-ngang-thi-dau');
+    await setting(390, 844, true);
+    await save('16-mobile-doc-huong-dan');
+    }
 
     const { createServer: createViteServer } = await import('vite');
-    galleryServer = await createViteServer({ server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
+    galleryServer = await createViteServer({
+      server: { host: '127.0.0.1', port: 0 }, optimizeDeps: { noDiscovery: true, include: [] }, logLevel: 'error',
+    });
     await galleryServer.listen();
     const gallery = 'http://127.0.0.1:' + galleryServer.httpServer.address().port + '/tests/visuals.html';
     await setting(1280, 800, false);
@@ -465,23 +554,27 @@ try {
     for (const [name, view] of [['06-can-canh-sau-lo', 'pockets'], ['07-bo-bi-pool', 'balls'], ['10-than-va-chan-ban', 'cabinet'],
       ['11-sau-lo-collider', 'pockets-top'], ['12-mat-cat-sau-lo', 'pockets-section']]) {
       if (pocketsOnly && (view === 'balls' || view === 'cabinet')) continue;
+      if (mobileShots && view !== 'balls') continue;
       await cdp('Page.navigate', { url: gallery + '?view=' + view });
       await until(() => ev('document.body?.dataset.rendered === "true"'), '3D gallery ' + view);
       if (view === 'balls') {
         assert.equal(await ev('document.body.dataset.rotationVerified'), 'true');
         assert.equal(await ev('document.body.dataset.occlusionVerified'), 'true');
+        assert.equal(await ev('document.body.dataset.mobileFrustumVerified'), 'true');
       } else if (view.startsWith('pockets')) {
         assert.equal(await ev('document.body.dataset.pocketsVerified'), 'true');
       }
       await save(name);
     }
-    await setting(900, 450, true);
-    await cdp('Page.navigate', { url: gallery + '?view=pockets' });
-    await until(() => ev('document.body?.dataset.rendered === "true"'), 'landscape pocket gallery');
-    assert.equal(await ev('document.body.dataset.pocketsVerified'), 'true');
-    await save('13-sau-lo-dien-thoai-ngang');
+    if (!mobileShots) {
+      await setting(900, 450, true);
+      await cdp('Page.navigate', { url: gallery + '?view=pockets' });
+      await until(() => ev('document.body?.dataset.rendered === "true"'), 'landscape pocket gallery');
+      assert.equal(await ev('document.body.dataset.pocketsVerified'), 'true');
+      await save('13-sau-lo-dien-thoai-ngang');
+    }
     assert.deepEqual(errors, []);
-    console.log('Captured ' + (pocketsOnly ? 4 : 13) + ' WebGL screenshots in ' + destination);
+    console.log('Captured ' + (pocketsOnly ? 4 : mobileShots ? 5 : 17) + ' WebGL screenshots in ' + destination);
   }
 } finally {
   await galleryServer?.close();

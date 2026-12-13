@@ -343,7 +343,7 @@ export function buildTableModel(t: Table) {
       rail.kind === 'jaw' || adjacent === 'jaw' ? .042 : .066;
     return offsetAt(normals[prev], normals[i], rail.a, widening);
   });
-  const outerX = t.x + (pool ? .173 : .151), outerZ = t.z + (pool ? .165 : .151);
+  const { x: outerX, z: outerZ } = tableFootprint(t);
   const corner = pool ? .112 : .056;
   if (pool) {
     const metal = new T.MeshPhysicalMaterial({ color: '#8b8178', metalness: .80, roughness: .44,
@@ -419,4 +419,8 @@ export function buildTableModel(t: Table) {
     markers.push(mark); group.add(mark);
   }
   return { group, cloth, cushion, wood, maps, markers };
+}
+
+export function tableFootprint(t: Table) {
+  return { x: t.x + (t.pockets.length ? .173 : .151), z: t.z + (t.pockets.length ? .165 : .151) };
 }

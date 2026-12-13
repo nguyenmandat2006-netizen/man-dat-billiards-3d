@@ -2,7 +2,7 @@ import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { makeBall, pocketThroat, step, strike, tableFor, type Event } from '../src/physics.ts';
 import { Scene, type View } from '../src/scene.ts';
-import { buildTableModel } from '../src/table-model.ts';
+import { buildTableModel, tableFootprint } from '../src/table-model.ts';
 import { ballMaterial, contactMap } from '../src/table-textures.ts';
 
 const width = innerWidth, height = innerHeight;
@@ -112,6 +112,26 @@ if (view === 'cabinet') {
       view, 1.44, .45, 1 / 60, false, false, 0, null, sample, null);
   }
   document.body.dataset.occlusionVerified = String(clearViews === 3);
+  let checkedFrustums = 0;
+  let wholeTable = true;
+  const footprint = tableFootprint(table);
+  game.mobileLayout(true);
+  game.renderer.render = (_world, eye) => {
+    eye.updateMatrixWorld();
+    for (const x of [-footprint.x, footprint.x]) for (const z of [-footprint.z, footprint.z]) {
+      const point = new T.Vector3(x, .054, z).project(eye);
+      wholeTable &&= Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1;
+    }
+    checkedFrustums++;
+  };
+  for (const [width, height] of [[568, 218], [738, 280], [290, 718]]) {
+    holder.style.width = width + 'px'; holder.style.height = height + 'px';
+    for (const view of ['top', 'follow', 'aim'] satisfies View[]) {
+      game.render([sample], sample, { angle: 0, power: 0, side: 0, vertical: 0, elevation: 0 },
+        view, 1.44, .45, 1 / 60, false, false, 0, null, sample, null);
+    }
+  }
+  document.body.dataset.mobileFrustumVerified = String(wholeTable && checkedFrustums === 9);
   game.renderer.dispose();
   holder.remove();
 } else {

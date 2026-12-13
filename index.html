@@ -4,10 +4,49 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101614">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <meta name="description" content="Mẫn Đạt Billiards 3D. Chơi bida trên trình duyệt với bốn chế độ và năm cấp độ AI.">
   <title>Mẫn Đạt — Billiards 3D</title>
 </head>
-<body>
+<body class="at-lobby">
+  <section id="lobby" class="lobby" aria-label="Sảnh chính">
+    <header class="lobby-head">
+      <div class="brand lobby-brand"><span class="brand-mark"><span>8</span></span>
+        <span><strong>MẪN ĐẠT</strong><small>BILLIARDS 3D</small></span></div>
+      <div class="lobby-profile">
+        <span id="lobby-avatar" class="lobby-avatar"></span>
+        <strong id="lobby-name">Bạn</strong>
+        <button type="button" class="icon-button" id="lobby-settings" aria-label="Cài đặt">⚙</button>
+      </div>
+    </header>
+    <div class="lobby-grid">
+      <section class="lobby-hero" aria-labelledby="lobby-title">
+        <div><h1 id="lobby-title">Thi đấu online</h1>
+          <p>Tạo phòng và mời bạn bè vào bàn.</p>
+          <button type="button" class="button primary" id="lobby-online">Chơi online</button>
+        </div>
+      </section>
+      <section class="lobby-ai" aria-label="Thi đấu với AI">
+        <h2>Thi đấu với AI</h2>
+        <div class="lobby-modes">
+          <button type="button" id="lobby-eight"><i class="mode-ball black" aria-hidden="true"><b>8</b></i><span>8 bi</span></button>
+          <button type="button" id="lobby-nine"><i class="mode-ball stripe" aria-hidden="true"><b>9</b></i><span>9 bi</span></button>
+          <button type="button" id="lobby-libre"><i class="mode-ball ivory" aria-hidden="true"></i><span>Libre</span></button>
+          <button type="button" id="lobby-three"><i class="mode-ball carom" aria-hidden="true"></i><span>3 băng</span></button>
+        </div>
+      </section>
+    </div>
+    <nav class="lobby-nav" aria-label="Tiện ích sảnh">
+      <button type="button" id="lobby-resume" hidden>Tiếp tục trận</button>
+      <button type="button" id="lobby-practice">Luyện tập</button>
+      <button type="button" id="lobby-shop">Tiệm bida</button>
+      <button type="button" id="lobby-history">Thành tích</button>
+      <button type="button" id="lobby-help">Hướng dẫn</button>
+    </nav>
+  </section>
   <header class="site-head">
     <button type="button" class="brand" id="home" aria-label="Mẫn Đạt, màn hình thi đấu">
       <span class="brand-mark"><span>8</span></span>
@@ -38,6 +77,10 @@
     <section class="arena" id="arena" aria-label="Khu vực chơi bida">
       <div class="viewport" id="viewport"></div>
       <div class="arena-shade"></div>
+      <div class="mobile-match-tools">
+        <button type="button" class="icon-button" id="mobile-pause" aria-label="Tạm dừng và menu trận"><span class="pause-icon"></span></button>
+        <button type="button" class="icon-button" id="mobile-settings" aria-label="Cài đặt">⚙</button>
+      </div>
       <div class="scoreboard" id="scoreboard">
         <div id="human-card" class="player current">
           <span class="player-mark human-mark"><i></i></span>
@@ -51,12 +94,14 @@
           <span class="player-mark ai-mark"><i></i></span>
         </div>
       </div>
+      <div class="mobile-target" id="mobile-target"></div>
       <div class="arena-bottom">
         <div class="view-tools">
           <button type="button" id="camera" class="button glass" title="Đổi góc nhìn"><span class="camera-icon" aria-hidden="true"></span><span id="camera-label">Góc ngắm</span></button>
           <button type="button" id="guide" class="button glass" title="Đường ngắm" aria-label="Đường ngắm" aria-pressed="true"><span class="reticle" aria-hidden="true"></span></button>
         </div>
         <div class="turn-note" role="status" aria-live="polite"><span id="turn-dot" class="live-dot"></span><span id="turn-text">Lượt của bạn</span></div>
+        <div class="rotate-guide"><span aria-hidden="true">↻</span> Xoay ngang để chơi dễ hơn</div>
       </div>
       <div class="table-controls">
         <div class="spin-control">

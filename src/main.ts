@@ -8,6 +8,7 @@ import { ballColor } from './ball-colors.ts';
 import type { Plan } from './ai.ts';
 import { Online, type OnlinePacket, type RoomState } from './online.ts';
 import type { Replay } from '../server/match.ts';
+import { appearanceFrom, catalog, original, type Appearance } from './appearance.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const btn = (id: string) => $<HTMLButtonElement>(id);
@@ -17,9 +18,18 @@ const viewport = $('viewport');
 const slider = $('power');
 const sound = new Sound();
 const names = ['Trái trên', 'Giữa trên', 'Phải trên', 'Trái dưới', 'Giữa dưới', 'Phải dưới'];
+const mobileMedia = matchMedia('(pointer: coarse) and (max-width: 1100px)');
+const gaming = () => document.documentElement.classList.contains('mobile-game');
+type InstallPrompt = { prompt(): Promise<unknown> };
+let installPrompt: InstallPrompt | undefined;
+window.addEventListener('beforeinstallprompt', event => {
+  if (!('prompt' in event) || typeof event.prompt !== 'function') return;
+  event.preventDefault();
+  installPrompt = event as InstallPrompt;
+});
 type Prefs = { quality: Quality; volume: number; guide: boolean; distance: number; height: number; name: string; mode: Mode; level: number };
 type RecordMatch = { time: number; mode: Mode; level: number; won: boolean; scores: [number, number]; online?: boolean };
-const defaults: Prefs & { warmup: boolean; warmSpeed: number } = { warmup: true, warmSpeed: 1, quality: matchMedia('(pointer: coarse)').matches ? 'medium' : 'high',
+const defaults: Prefs & { warmup: boolean; warmSpeed: number; touchSensitivity: number } = { warmup: true, warmSpeed: 1, touchSensitivity: 1, quality: mobileMedia.matches ? 'medium' : 'high',
   volume: .58, guide: true, distance: 1.44, height: .45, name: 'Bạn', mode: 'eight', level: 1 };
 function read<T>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; }
@@ -28,6 +38,14 @@ function write(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Private or restricted storage. */ }
 }
 let prefs = { ...defaults, ...read<Partial<typeof defaults>>('md-options-v1', {}) };
+let appearance = appearanceFrom(read('md-appearance-v1', original));
+let avatar = read<string>('md-avatar-v1', '');
+let lobbyActive = true;
+let hasMatch = false;
+let matchGoal = carom(prefs.mode) ? MODES[prefs.mode].target : 1;
+let rackWins: [number, number] = [0, 0];
+const moreRacks = () => !onlineMatch && !practice && !carom(mode) && game.state.winner !== null &&
+  rackWins[game.state.winner] < matchGoal;
 if (!Object.hasOwn(MODES, prefs.mode)) prefs.mode = defaults.mode;
 if (!Number.isInteger(prefs.level) || !LEVELS[prefs.level]) prefs.level = defaults.level;
 if (!['low', 'medium', 'high'].includes(prefs.quality)) prefs.quality = defaults.quality;
@@ -42,6 +60,7 @@ let scene: Scene | undefined;
 let mode = prefs.mode;
 let level = prefs.level;
 let view: View = 'aim';
+let mobileView: View = 'top';
 let suspended = false;
 let manualPause = false;
 let called: Call = null;
@@ -61,7 +80,7 @@ let aiRequested = false;
 let worker: Worker | undefined;
 let renderLost = false;
 let pendingBreakDialog = false;
-const paused = () => dialog.open || manualPause || suspended || renderLost;
+const paused = () => lobbyActive || dialog.open || manualPause || suspended || renderLost;
 let onlineMatch = false;
 let networkReplay: { replay: Replay; lastFrame: number } | null = null;
 let onlineAim: { shot: Shot; warm: boolean; speed: number } | undefined;
@@ -95,16 +114,22 @@ const power = new PullPower(updatePower, value => {
   if (ready()) beginShot({ ...aim, power: value });
 });
 
-function newMatch(nextMode: Mode, nextLevel: number, training: boolean) {
+function newMatch(nextMode: Mode, nextLevel: number, training: boolean, goal = carom(nextMode) ? MODES[nextMode].target : 1, keepSeries = false) {
+  if (onlineMatch && !confirm('Rời trận online đang chơi?')) return;
   if (onlineMatch) { online.leave(); onlineMatch = false; networkReplay = null; }
   worker?.terminate(); worker = undefined; token++; aiRequested = false;
   game = newTable(nextMode);
   mode = nextMode; level = nextLevel; practice = training;
+  matchGoal = goal;
+  if (!keepSeries) rackWins = [0, 0];
+  hasMatch = true;
+  showLobby(false);
   practicePoints = 0; practicePlacement = false; placementDrag = null; rolling = false;
   shotAnimation = aiAim = null; pendingBreakDialog = false;
   followId = undefined; push = false; called = null; manualPause = false; accumulator = 0;
   power.cancel();
   prefs.mode = mode; prefs.level = level; save();
+  ensureScene();
   scene?.reset(game.table, game.balls);
   startTurnView(); tell('');
   sync();
@@ -122,12 +147,30 @@ function setAim() {
 
 function setView(v: View) {
   view = v;
-  $('camera-label').textContent = { aim: 'Góc ngắm', top: 'Toàn bàn', follow: 'Theo bi' }[v];
+  const label = { aim: 'Góc ngắm', top: 'Toàn bàn', follow: gaming() ? 'Góc chéo' : 'Theo bi' }[v];
+  $('camera-label').textContent = label;
+  btn('camera').setAttribute('aria-label', label + ' · Đổi góc nhìn');
+}
+
+function gamingLayout() {
+  const wasGaming = gaming();
+  document.documentElement.classList.toggle('mobile-game', mobileMedia.matches && !lobbyActive);
+  if (wasGaming !== gaming()) setView(placing() ? 'top' : gaming() ? mobileView : 'aim');
+  scene?.mobileLayout(gaming());
+}
+mobileMedia.addEventListener('change', gamingLayout);
+
+function showLobby(show: boolean) {
+  lobbyActive = show;
+  document.body.classList.toggle('at-lobby', show);
+  btn('lobby-resume').hidden = !hasMatch;
+  gamingLayout();
+  if (!show) scene?.snapView();
 }
 
 function startTurnView() {
   setAim();
-  setView(placing() ? 'top' : 'aim');
+  setView(placing() ? 'top' : gaming() ? mobileView : 'aim');
   if (placing()) scene?.snapView();
 }
 
@@ -149,14 +192,16 @@ function sync() {
   const winner = state.winner;
   const busy = isBusy();
   const positioning = placing() && !state.breakChoice;
+  $('arena').classList.toggle('placing', positioning);
   $('mode-title').textContent = MODES[mode].full;
   $('match-kind').textContent = onlineMatch ? 'THI ĐẤU ONLINE · ' + online.state?.code : practice ? 'LUYỆN TẬP TỰ DO' : 'THI ĐẤU VỚI AI';
   $('human-name').textContent = onlineMatch ? online.state?.players[0]?.name ?? 'Người chơi 1' : prefs.name;
   $('ai-name').textContent = onlineMatch ? online.state?.players[1]?.name ?? 'Người chơi 2' : 'Đối thủ AI';
   $('human-sub').textContent = carom(mode) ? 'Bi chủ trắng' : 'Người chơi';
-  $('human-score').textContent = String(practice ? practicePoints : state.scores[0]);
+  const series = !onlineMatch && !practice && !carom(mode) && matchGoal > 1;
+  $('human-score').textContent = String(practice ? practicePoints : series ? rackWins[0] : state.scores[0]);
   $('ai-sub').textContent = (onlineMatch ? 'Người chơi 2' : LEVELS[level]) + (carom(mode) ? ' · Bi vàng' : '');
-  $('ai-score').textContent = String(state.scores[1]);
+  $('ai-score').textContent = String(series ? rackWins[1] : state.scores[1]);
   $('rival-card').hidden = practice; ($('rival-card').previousElementSibling as HTMLElement).hidden = practice;
   $('human-card').classList.toggle('current', onlineMatch ? state.turn === 0 : human);
   $('rival-card').classList.toggle('current', onlineMatch ? state.turn === 1 : !human);
@@ -202,6 +247,7 @@ function sync() {
     $('target-label').textContent = kitchenOnly() ? 'Vùng sau vạch đề ba' : 'Đặt bi cái';
     $('target-note').textContent = 'Kéo thả bi cái rồi xác nhận vị trí';
   }
+  $('mobile-target').textContent = $('target-label').textContent;
   const list = $('target-balls'); list.replaceChildren();
   const ids = mode === 'eight' && state.opening ? [1, 2, 3, 4, 5, 6, 7, 8] : allowed.slice(0, 8);
   for (const id of ids) {
@@ -220,7 +266,7 @@ function sync() {
 
 function finish() {
   rolling = false; accumulator = 0; followId = undefined;
-  const outcome = judge(game.state, before, events, called, push, game.balls);
+  const outcome = judge(game.state, before, events, called, push, game.balls, matchGoal);
   if (practice) {
     const c = cueId(game.state);
     practicePoints += carom(mode) ? outcome.point : events.filter(e => e.kind === 'pocket' && e.id !== c).length;
@@ -244,13 +290,23 @@ function finish() {
   }
   if (!practice && game.state.winner !== null) {
     const won = game.state.winner === 0;
-    history.unshift({ time: Date.now(), mode, level, won, scores: [...game.state.scores] });
+    if (!carom(mode)) {
+      rackWins[game.state.winner]++;
+      sync();
+      if (rackWins[game.state.winner] < matchGoal) {
+        show(won ? 'Bạn thắng ván này' : 'AI thắng ván này', '<p>Tỷ số ' + rackWins.join('–') +
+          '</p><div class="dialog-actions"><button class="button primary" id="ai-next-rack">Ván tiếp theo</button></div>');
+        btn('ai-next-rack').onclick = () => { dialog.close(); newMatch(mode, level, false, matchGoal, true); };
+        return;
+      }
+    }
+    history.unshift({ time: Date.now(), mode, level, won, scores: carom(mode) ? [...game.state.scores] : [...rackWins] });
     history = history.slice(0, 100);
     write('md-history-v1', history);
     show(won ? 'Bạn thắng!' : 'Đối thủ AI thắng', `<p>${outcome.message}</p>
       <div class="dialog-actions"><button class="button" id="view-table">Xem bàn</button><button class="button primary" id="replay">Chơi lại</button></div>`);
     btn('view-table').onclick = () => dialog.close();
-    btn('replay').onclick = () => { dialog.close(); newMatch(mode, level, false); };
+    btn('replay').onclick = () => { dialog.close(); newMatch(mode, level, false, matchGoal); };
   }
 }
 
@@ -360,7 +416,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.min(.12, (now - last) / 1000);
   last = now;
-  if (!scene || document.hidden || renderLost) return;
+  if (!scene || lobbyActive || document.hidden || renderLost) return;
   if (onlineMatch) renderNetwork(dt, now);
   if (!paused() && !onlineMatch) {
     if (messageTime > 0 && (messageTime -= dt) <= 0) $('table-message').hidden = true;
@@ -456,9 +512,12 @@ function applyNetworkState(state: RoomState) {
     worker?.terminate(); worker = undefined; token++;
     onlineMatch = true; practice = false; practicePlacement = false; manualPause = false;
     shotAnimation = aiAim = null; power.cancel(); recordedResult = false;
+    hasMatch = true;
+    showLobby(false);
   }
   mode = state.mode;
   game = structuredClone(state.match);
+  ensureScene();
   if (state.winner !== null) game.state.winner = state.winner;
   if (fresh || turnChanged && game.state.opening) scene?.reset(game.table, game.balls);
   if (turnChanged) {
@@ -574,7 +633,8 @@ function onlineMenu() {
       <label>Số ván thắng / điểm đích<input id="online-goal" type="number" min="1" max="100" value="1" required></label></div>
       <p id="online-note" role="status"></p><div class="dialog-actions">
       <button class="button" id="online-join" type="button">Tham gia</button>
-      <button class="button primary" type="submit">Tạo phòng</button></div></form>`);
+      <button class="button primary" type="submit">Tạo phòng</button>
+      <button class="button" id="online-home" type="button">Về sảnh</button></div></form>`);
     const name = $<HTMLInputElement>('online-name'), code = $<HTMLInputElement>('online-code');
     name.value = prefs.name;
     const invite = new URL(location.href).searchParams.get('room') ?? '';
@@ -594,6 +654,7 @@ function onlineMenu() {
     };
     $('online-entry').onsubmit = event => { event.preventDefault(); connect(false); };
     btn('online-join').onclick = () => connect(true);
+    btn('online-home').onclick = () => { dialog.close(); if (!onlineMatch) showLobby(true); };
     return;
   }
   show('Phòng ' + state.code, `<div id="online-lobby">
@@ -603,7 +664,7 @@ function onlineMenu() {
     <div class="dialog-actions"><button class="button" id="online-copy">Sao chép mã</button><button class="button" id="online-invite">Sao chép link mời</button>
     <button class="button" id="online-ready"></button><button class="button primary" id="online-start">Bắt đầu</button>
     <button class="button" id="online-rack">Ván tiếp</button><button class="button" id="online-claim">Kết thúc do mất kết nối</button>
-    <button class="button" id="online-leave">Rời phòng</button></div>
+    <button class="button" id="online-leave">Rời phòng · Về sảnh</button></div>
     <div class="dialog-actions">${['👍','👏','🎱','😄'].map((emoji, i) => '<button class="button" id="online-emoji-' + i + '">' + emoji + '</button>').join('')}</div></div>`);
   $('online-link').textContent = online.connected ? `WSS · ${online.latency} ms` : 'Đang kết nối lại';
   $('online-players').textContent = state.players.map((p, i) => p ? p.name + (p.online ? p.ready ? ' · Sẵn sàng' : ' · Đã kết nối' :
@@ -636,8 +697,15 @@ function onlineMenu() {
   };
   btn('online-copy').onclick = () => void copy(state.code);
   btn('online-invite').onclick = () => { const url = new URL(location.href); url.searchParams.set('room', state.code); void copy(url.href); };
-  btn('online-leave').onclick = () => { online.leave(); netPending = false; dialog.close(); newMatch(mode, level, false); };
+  btn('online-leave').onclick = () => leaveOnline();
   ['👍','👏','🎱','😄'].forEach((value, i) => { btn('online-emoji-' + i).onclick = () => online.send('emoji', { value }); });
+}
+
+function leaveOnline() {
+  if (onlineMatch && online.state?.winner === null && !confirm('Rời trận online và về sảnh?')) return;
+  online.leave(); onlineMatch = false; netPending = false; networkReplay = null;
+  hasMatch = false; rolling = false; pendingBreakDialog = false;
+  dialog.close(); showLobby(true); sync();
 }
 btn('dialog-close').onclick = () => dialog.close();
 dialog.addEventListener('close', () => {
@@ -646,32 +714,53 @@ dialog.addEventListener('close', () => {
   sync();
 });
 
-function startMenu() {
-  show('Bắt đầu ván mới', `<form id="start-form">
+function startMenu(selected = mode, trainingOnly = false) {
+  show(trainingOnly ? 'Chọn bàn luyện tập' : 'Thi đấu với AI', `<form id="start-form">
     <div class="form-grid"><label>Chế độ<select id="select-mode">${Object.entries(MODES).map(([id, m]) =>
-      `<option value="${id}" ${mode === id ? 'selected' : ''}>${m.full}</option>`).join('')}</select></label>
-    <label>Độ khó AI<select id="select-level">${LEVELS.map((l, i) => `<option value="${i}" ${level === i ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-    <div class="dialog-actions"><button type="button" class="button" id="online-menu">Chơi online</button><button type="button" class="button" id="training">Luyện tập tự do</button>
-    <button type="submit" class="button primary">Chơi với AI</button></div></form>`);
-  const choose = (training: boolean) => {
-    const value = $<HTMLSelectElement>('select-mode').value as Mode;
-    const difficulty = Number($<HTMLSelectElement>('select-level').value);
-    dialog.close(); newMatch(value, difficulty, training);
+      `<option value="${id}" ${selected === id ? 'selected' : ''}>${m.full}</option>`).join('')}</select></label>
+    <label ${trainingOnly ? 'hidden' : ''}>Độ khó AI<select id="select-level">${LEVELS.map((l, i) => `<option value="${i}" ${level === i ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label ${trainingOnly ? 'hidden' : ''}><span id="goal-label"></span><input id="ai-goal" type="number" min="1" required></label></div>
+    <div class="dialog-actions"><button type="button" class="button" id="online-menu" ${trainingOnly ? 'hidden' : ''}>Chơi online</button>
+    <button type="button" class="button" id="training" ${trainingOnly ? 'hidden' : ''}>Luyện tập tự do</button>
+    <button type="submit" class="button primary">Bắt đầu</button></div></form>`);
+  const selection = $<HTMLSelectElement>('select-mode');
+  const goal = $<HTMLInputElement>('ai-goal');
+  const setGoal = () => {
+    const value = selection.value as Mode;
+    $('goal-label').textContent = carom(value) ? 'Điểm mục tiêu' : 'Số ván cần thắng';
+    goal.max = carom(value) ? '100' : '9';
+    goal.value = String(carom(value) ? MODES[value].target : 1);
   };
-  $('start-form').onsubmit = event => { event.preventDefault(); choose(false); };
+  selection.onchange = setGoal;
+  setGoal();
+  const choose = (training: boolean) => {
+    const value = selection.value as Mode;
+    const difficulty = Number($<HTMLSelectElement>('select-level').value);
+    dialog.close(); newMatch(value, difficulty, training, goal.valueAsNumber);
+  };
+  $('start-form').onsubmit = event => { event.preventDefault(); choose(trainingOnly); };
   btn('training').onclick = () => choose(true);
   btn('online-menu').onclick = onlineMenu;
 }
-btn('nav-play').onclick = startMenu;
+btn('nav-play').onclick = () => startMenu();
 btn('nav-online').onclick = onlineMenu;
-btn('new-match').onclick = startMenu;
-btn('home').onclick = () => viewport.scrollIntoView({ block: 'nearest' });
+btn('new-match').onclick = () => startMenu();
+btn('home').onclick = () => { if (onlineMatch) leaveOnline(); else showLobby(true); };
 btn('pause').onclick = () => {
-  manualPause = true;
-  show('Tạm dừng', '<div class="dialog-actions"><button type="button" class="button" id="pause-new">Ván mới</button><button type="button" class="button primary" id="resume">Tiếp tục</button></div>');
+  manualPause = !onlineMatch;
+  show(onlineMatch ? 'Menu trận online' : 'Tạm dừng', '<div class="dialog-actions"><button type="button" class="button primary" id="resume">Tiếp tục</button>' +
+    '<button type="button" class="button" id="pause-settings">Cài đặt</button>' +
+    (onlineMatch ? '<button type="button" class="button" id="pause-online">Phòng online</button>' :
+      '<button type="button" class="button" id="pause-new">' + (moreRacks() ? 'Ván tiếp theo' : 'Chơi lại') + '</button>') +
+    '<button type="button" class="button" id="pause-home">Về sảnh chính</button></div>');
   btn('resume').onclick = () => dialog.close();
-  btn('pause-new').onclick = () => { manualPause = false; startMenu(); };
+  btn('pause-settings').onclick = () => btn('settings').click();
+  btn('pause-home').onclick = () => { if (onlineMatch) leaveOnline(); else { dialog.close(); showLobby(true); } };
+  if (onlineMatch) btn('pause-online').onclick = onlineMenu;
+  else btn('pause-new').onclick = () => { dialog.close(); newMatch(mode, level, practice, matchGoal, moreRacks()); };
 };
+btn('mobile-pause').onclick = () => btn('pause').click();
+btn('mobile-settings').onclick = () => btn('settings').click();
 
 btn('nav-history').onclick = () => {
   show('Thành tích', `<p>${history.length} ván · ${history.filter(h => h.won).length} thắng · ${history.filter(h => !h.won).length} thua</p>
@@ -697,38 +786,117 @@ btn('nav-help').onclick = () => show('Hướng dẫn chơi', `<p><strong>Ngắm.
 function applySettings() {
   scene?.settings(prefs.quality);
   sound.volume = prefs.volume; sound.update();
+  $('lobby-name').textContent = prefs.name;
+  const icon = $('lobby-avatar');
+  icon.textContent = prefs.name.trim().charAt(0).toLocaleUpperCase('vi-VN') || '8';
+  if (/^data:image\/(?:png|jpeg|webp);base64,/.test(avatar)) {
+    const image = new Image(); image.src = avatar; image.alt = '';
+    icon.replaceChildren(image);
+  }
   save(); sync();
 }
+btn('lobby-online').onclick = onlineMenu;
+btn('lobby-practice').onclick = () => startMenu(mode, true);
+btn('lobby-resume').onclick = () => { showLobby(false); sync(); };
+btn('lobby-settings').onclick = () => btn('settings').click();
+btn('lobby-history').onclick = () => btn('nav-history').click();
+btn('lobby-help').onclick = () => btn('nav-help').click();
+for (const entry of Object.keys(MODES) as Mode[]) btn('lobby-' + entry).onclick = () => startMenu(entry);
+btn('lobby-shop').onclick = () => {
+  const categories = Object.keys(catalog) as (keyof Appearance)[];
+  show('Tiệm bida', `<form id="shop-form"><div class="shop-catalog">${categories.map(key => {
+    const { name, choices } = catalog[key];
+    return `<fieldset class="shop-category"><legend>${name}</legend><div class="shop-choices">${choices.map((choice, i) =>
+      `<label><input type="radio" name="${key}" value="${i}" ${appearance[key] === i ? 'checked' : ''}>
+      <span><i style="--sample:${choice.color}"></i>${choice.name}</span></label>`).join('')}</div></fieldset>`;
+  }).join('')}</div><div class="dialog-actions"><button type="button" class="button" id="shop-show">Xem trên bàn 3D</button>
+  <button type="submit" class="button primary">Trang bị</button></div></form>`);
+  const form = $<HTMLFormElement>('shop-form');
+  const equip = () => {
+    const values = new FormData(form);
+    const picks: Partial<Appearance> = {};
+    for (const key of categories) picks[key] = Number(values.get(key));
+    appearance = appearanceFrom(picks);
+    write('md-appearance-v1', appearance);
+    scene?.appearance(appearance);
+    dialog.close();
+  };
+  form.onsubmit = event => { event.preventDefault(); equip(); };
+  btn('shop-show').onclick = () => {
+    equip();
+    if (hasMatch) { showLobby(false); sync(); }
+    else newMatch(mode, level, true);
+  };
+};
 btn('settings').onclick = () => {
   show('Cài đặt', `<div class="form-grid">
     <label>Tên người chơi<input id="name-input" maxlength="23" autocomplete="nickname"></label>
+    <label>Ảnh đại diện<input id="avatar-input" type="file" accept="image/png,image/jpeg,image/webp"></label>
     <label>Đồ họa<select id="graphics"><option value="low">Thấp</option><option value="medium">Trung bình</option><option value="high">Cao</option></select></label>
     <label>Âm lượng hiệu ứng<input id="volume" type="range" min="0" max="1" step=".01"></label>
     <label class="check"><input id="guide-pref" type="checkbox">Hiện đường ngắm</label>
     <label class="check"><input id="warm-pref" type="checkbox">Nhấp cơ khi ngắm</label>
     <label>Tốc độ nhấp cơ<input id="warm-speed" type="range" min=".5" max="2" step=".1"></label>
+    ${mobileMedia.matches ? '<label>Độ nhạy vuốt ngắm <output id="touch-value"></output><input id="touch-sensitivity" type="range" min=".35" max="2.5" step=".05"></label>' : ''}
     <label>Độ cao camera<input id="height" type="range" min=".23" max="1.2" step=".01"></label>
     <label>Khoảng cách camera<input id="distance" type="range" min=".65" max="2.05" step=".01"></label></div>
-    <div class="dialog-actions"><button type="button" class="button primary" id="save-prefs">Lưu</button></div>`);
+    <p id="install-note" role="status" hidden></p>
+    <div class="dialog-actions">${mobileMedia.matches ? '<button type="button" class="button" id="install-game">Thêm vào màn hình chính</button>' : ''}
+    <button type="button" class="button primary" id="save-prefs">Lưu</button></div>`);
   const input = (id: string) => $<HTMLInputElement>(id);
   input('name-input').value = prefs.name;
   $<HTMLSelectElement>('graphics').value = prefs.quality;
   input('volume').valueAsNumber = prefs.volume; input('height').valueAsNumber = prefs.height; input('distance').valueAsNumber = prefs.distance;
   input('guide-pref').checked = prefs.guide;
   input('warm-pref').checked = prefs.warmup; input('warm-speed').valueAsNumber = prefs.warmSpeed;
-  btn('save-prefs').onclick = () => {
+  if (mobileMedia.matches) {
+    const sensitivity = input('touch-sensitivity');
+    sensitivity.valueAsNumber = prefs.touchSensitivity;
+    const showValue = () => { $('touch-value').textContent = sensitivity.value + '×'; };
+    sensitivity.oninput = showValue; showValue();
+    btn('install-game').onclick = () => {
+      if (installPrompt) { void installPrompt.prompt(); installPrompt = undefined; return; }
+      const note = $('install-note'); note.hidden = false;
+      note.textContent = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+        ? 'Trong Safari, chọn Chia sẻ → Thêm vào MH chính → Mở dưới dạng ứng dụng web.'
+        : 'Mở menu trình duyệt rồi chọn Cài đặt ứng dụng hoặc Thêm vào màn hình chính.';
+    };
+  }
+  btn('save-prefs').onclick = async () => {
+    const file = input('avatar-input').files?.[0];
+    if (file) {
+      if (file.size > 512_000 || !/^image\/(?:png|jpeg|webp)$/.test(file.type)) {
+        const note = $('install-note'); note.hidden = false;
+        note.textContent = 'Chọn ảnh PNG, JPG hoặc WebP tối đa 500 KB.';
+        return;
+      }
+      avatar = await new Promise<string>(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+      write('md-avatar-v1', avatar);
+    }
     prefs = { ...prefs, name: input('name-input').value.trim() || 'Bạn', quality: $<HTMLSelectElement>('graphics').value as Quality,
       volume: input('volume').valueAsNumber, height: input('height').valueAsNumber, distance: input('distance').valueAsNumber,
-      guide: input('guide-pref').checked, warmup: input('warm-pref').checked, warmSpeed: input('warm-speed').valueAsNumber };
+      guide: input('guide-pref').checked, warmup: input('warm-pref').checked, warmSpeed: input('warm-speed').valueAsNumber,
+      touchSensitivity: input('touch-sensitivity')?.valueAsNumber ?? prefs.touchSensitivity };
     applySettings(); dialog.close();
   };
 };
 btn('fullscreen').onclick = () => {
+  if (gaming()) return;
   if (document.fullscreenElement && document.exitFullscreen) void document.exitFullscreen().catch(() => {});
   else if (document.documentElement.requestFullscreen) void document.documentElement.requestFullscreen().catch(() => tell('Trình duyệt không mở được toàn màn hình'));
   else tell('Trình duyệt không hỗ trợ toàn màn hình');
 };
-btn('camera').onclick = () => setView(view === 'aim' ? 'top' : view === 'top' ? 'follow' : 'aim');
+btn('camera').onclick = () => {
+  if (gaming()) {
+    mobileView = view === 'top' ? 'follow' : view === 'follow' ? 'aim' : 'top';
+    setView(mobileView);
+  } else setView(view === 'aim' ? 'top' : view === 'top' ? 'follow' : 'aim');
+};
 btn('guide').onclick = () => { prefs.guide = !prefs.guide; save(); sync(); };
 
 function updateSpin(marker = $('spin-mark')) {
@@ -842,7 +1010,10 @@ function canvasInput(canvas: HTMLCanvasElement) {
     e.preventDefault(); renderLost = true; power.cancel(); placementDrag = null;
     tell('Đã mất kết nối WebGL'); sync();
   });
-  canvas.addEventListener('webglcontextrestored', () => { renderLost = false; tell('Đã khôi phục WebGL'); sync(); });
+  canvas.addEventListener('webglcontextrestored', () => {
+    scene?.restoreGraphics(game.balls);
+    renderLost = false; tell('Đã khôi phục WebGL'); sync();
+  });
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0 || paused() || power.dragging || dragging.size >= 2) return;
     if (placing()) {
@@ -872,7 +1043,11 @@ function canvasInput(canvas: HTMLCanvasElement) {
       const q = [...dragging.values()].find(q => q !== p)!;
       zoom((Math.hypot(p.x - q.x, p.y - q.y) - Math.hypot(e.clientX - q.x, e.clientY - q.y)) * .0042, false);
     } else if (!p.multi && !isBusy() && isHuman() && game.state.winner === null) {
-      aim.angle = (aim.angle - (e.clientX - p.x) * (e.pointerType === 'touch' ? .0044 : .0058)) % (2 * Math.PI);
+      const dx = e.clientX - p.x;
+      const multiplier = e.pointerType === 'touch' && gaming()
+        ? prefs.touchSensitivity * (.00135 + Math.min(.0041, Math.abs(dx) * .00023))
+        : e.pointerType === 'touch' ? .0044 : .0058;
+      aim.angle = (aim.angle - dx * multiplier) % (2 * Math.PI);
     }
     p.x = e.clientX; p.y = e.clientY;
   });
@@ -912,26 +1087,38 @@ function zoom(delta: number, persist: boolean) {
 window.addEventListener('blur', () => {
   power.cancel(); dragging.clear(); placementDrag = null; pointerKey = false; placementStatus();
 });
+matchMedia('(orientation: portrait)').addEventListener('change', () => {
+  if (!gaming()) return;
+  power.cancel(); dragging.clear(); placementDrag = null; pointerKey = false;
+  scene?.snapView(); placementStatus();
+});
 document.addEventListener('visibilitychange', () => {
   suspended = document.hidden; power.cancel(); dragging.clear(); placementDrag = null; sync();
 });
 document.addEventListener('pointerdown', () => sound.start(), { once: true });
-try {
-  scene = new Scene(viewport);
-  scene.reset(game.table, game.balls);
-  canvasInput(scene.renderer.domElement);
-  startTurnView();
-  applySettings();
-  requestAnimationFrame(frame);
-} catch (error) {
-  console.error(error);
-  const message = document.createElement('div');
-  message.id = 'error-screen';
-  message.textContent = 'Không thể khởi tạo WebGL. Hãy kiểm tra tăng tốc đồ họa rồi tải lại trang.';
-  viewport.append(message);
-  tell('WebGL không khả dụng', Infinity); sync();
+function ensureScene() {
+  if (scene) return;
+  try {
+    scene = new Scene(viewport, mobileMedia.matches);
+    $('error-screen')?.remove();
+    gamingLayout();
+    scene.settings(prefs.quality);
+    scene.appearance(appearance);
+    canvasInput(scene.renderer.domElement);
+  } catch (error) {
+    console.error(error);
+    if ($('error-screen')) return;
+    const message = document.createElement('div');
+    message.id = 'error-screen';
+    message.textContent = 'Không thể khởi tạo WebGL. Hãy kiểm tra tăng tốc đồ họa rồi tải lại trang.';
+    viewport.append(message);
+  }
 }
+applySettings();
+requestAnimationFrame(frame);
 const invitation = new URL(location.href).searchParams.get('room');
+if (import.meta.env.PROD && 'serviceWorker' in navigator)
+  void navigator.serviceWorker.register(new URL('./sw.js', location.href)).catch(() => {});
 if (online.session && (!invitation || invitation === online.session.code)) {
   try { online.start(online.session); } catch (error) { tell((error as Error).message); }
 } else if (invitation && /^\d{6}$/.test(invitation)) onlineMenu();

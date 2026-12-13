@@ -2,7 +2,8 @@ import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { aimPoint, cueOpacity, cushionProximity } from './aim-view.ts';
 import type { Ball, Shot, Table } from './physics.ts';
-import { buildTableModel } from './table-model.ts';
+import { buildTableModel, tableFootprint } from './table-model.ts';
+import { catalog, original, type Appearance } from './appearance.ts';
 import { ballMaterial, contactMap } from './table-textures.ts';
 
 export type View = 'aim' | 'top' | 'follow';
@@ -88,6 +89,7 @@ function disposeGroup(g: T.Group) {
 }
 function makeHand() {
   const g = new T.Group(), skin = mat('#a86e50', .57), nail = mat('#c59079', .52), sleeve = mat('#171d1f');
+  g.userData.finish = { skin, nail };
   function oval(x: number, y: number, z: number, a: number, b: number, d: number, material = skin) {
     const m = new T.Mesh(new T.SphereGeometry(1, 12, 10), material);
     m.scale.set(a, b, d); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m;
@@ -116,7 +118,7 @@ export class Scene {
   private room = new T.Group();
   private balls = new Map<number, { mesh: T.Mesh<T.SphereGeometry, T.MeshPhysicalMaterial>; shadow: T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial> }>();
   private tableFinish?: ReturnType<typeof buildTableModel>;
-  private environment: T.Texture;
+  private environment: T.WebGLRenderTarget;
   private readonly audioPoint = new T.Vector3();
   private rig = new T.Group();
   private shaft = new T.Group();
@@ -146,6 +148,12 @@ export class Scene {
   private perf = 0;
   private frameCount = 0;
   private quality: Quality = 'high';
+  private mobile = false;
+  private finish = original;
+  private cueFinish?: T.MeshStandardMaterial;
+  private wallFinish?: T.MeshStandardMaterial;
+  private capX = 0;
+  private capZ = 0;
   private t!: Table;
   private snap = true;
   private dirty = true;
@@ -153,8 +161,10 @@ export class Scene {
   private readonly drawnTarget = new T.Vector3();
   private drawnCue = '';
 
-  constructor(private holder: HTMLElement) {
-    this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+  constructor(private holder: HTMLElement, mobileDevice = false) {
+    this.renderer = new T.WebGLRenderer({
+      antialias: !mobileDevice, alpha: false, powerPreference: mobileDevice ? 'default' : 'high-performance',
+    });
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.11;
     this.renderer.shadowMap.type = T.PCFShadowMap;
@@ -163,17 +173,9 @@ export class Scene {
     this.holder.appendChild(this.renderer.domElement);
     this.world.background = new T.Color('#141b1c');
     this.world.fog = new T.Fog('#141b1c', 5.1, 11);
-    const pmrem = new T.PMREMGenerator(this.renderer);
-    const env = new RoomEnvironment();
-    const fixture = new T.MeshBasicMaterial({ color: new T.Color().setRGB(3.2, 2.86, 2.45) });
-    for (const x of [-.75, 0, .75]) box(env, .37, .018, .34, x, 1.38, 0, fixture);
-    this.environment = pmrem.fromScene(env, .065).texture;
-    this.world.environment = this.environment;
-    // RoomEnvironment owns and disposes its geometries, so detach shared fixture boxes first.
-    for (const lamp of env.children.filter(o => o instanceof T.Mesh && o.material === fixture)) env.remove(lamp);
-    fixture.dispose();
+    this.environment = this.roomReflection(mobileDevice ? 128 : 256);
+    this.world.environment = this.environment.texture;
     this.world.environmentIntensity = .52;
-    env.dispose(); pmrem.dispose();
     this.world.add(new T.HemisphereLight(0xeaf4ff, 0x58413a, 1.18), this.sun);
     this.sun.position.set(-.74, 3.6, -.64);
     this.sun.castShadow = true;
@@ -199,6 +201,7 @@ export class Scene {
 
     const cueWood = new T.MeshStandardMaterial({ map: grain('#c29862', true), roughness: .32 });
     const buttWood = new T.MeshStandardMaterial({ map: grain('#482b25', true), roughness: .36 });
+    this.cueFinish = buttWood;
     const ferrule = mat('#eee2ce', .39), wrap = new T.MeshStandardMaterial({ map: grain('#252a29'), roughness: .93 });
     const blue = new T.MeshStandardMaterial({ map: grain('#457ea2'), roughness: .95 });
     const tipLeather = mat('#6c4934', .82), metal = mat('#b89550', .26, .65);
@@ -217,6 +220,25 @@ export class Scene {
     part(1.410, .010, .016, .016, metal);
     part(1.420, .014, .016, .015, wrap);
     this.buildRoom();
+  }
+
+  private roomReflection(size: number) {
+    const pmrem = new T.PMREMGenerator(this.renderer);
+    const env = new RoomEnvironment();
+    const fixture = new T.MeshBasicMaterial({ color: new T.Color().setRGB(3.2, 2.86, 2.45) });
+    const lamps = [-.75, 0, .75].map(x => box(env, .37, .018, .34, x, 1.38, 0, fixture));
+    const target = pmrem.fromScene(env, .065, .1, 100, { size });
+    env.remove(...lamps);
+    fixture.dispose(); env.dispose(); pmrem.dispose();
+    return target;
+  }
+
+  restoreGraphics(balls: Ball[]) {
+    this.world.environment = null;
+    this.environment.dispose();
+    this.environment = this.roomReflection(this.mobile ? 128 : 256);
+    this.ratio = 0;
+    this.reset(this.t, balls);
   }
 
   private fadeCue(target: number, dt: number) {
@@ -243,6 +265,7 @@ export class Scene {
     ground.name = 'Lounge floor';
     ground.receiveShadow = false;
     const plaster = mat('#283231', .92), panel = mat('#202726', .84);
+    this.wallFinish = plaster;
     const trim = mat('#523e31', .68, .16);
     const bulb = new T.MeshBasicMaterial({ color: '#dbab77' });
     const architecture = new T.Group();
@@ -288,19 +311,43 @@ export class Scene {
     this.dirty = true;
     this.dynamic = 1;
     this.ratio = 0;
-    this.renderer.shadowMap.enabled = quality === 'high';
+    this.renderer.shadowMap.enabled = quality === 'high' && !this.mobile;
     this.applyMaterials();
     this.room.traverse(o => {
       if (o.userData.detail) o.visible = quality !== 'low';
     });
   }
 
+  mobileLayout(mobile: boolean) {
+    if (this.mobile === mobile) return;
+    this.mobile = mobile;
+    this.settings(this.quality);
+    this.snapView();
+  }
+
+  appearance(finish: Appearance) {
+    this.finish = finish;
+    const color = catalog.room.choices[finish.room].color;
+    (this.world.background as T.Color).set(color);
+    (this.world.fog as T.Fog).color.set(color);
+    this.wallFinish?.color.set(finish.room ? color : '#283231');
+    this.cueFinish?.color.set(finish.cue ? catalog.cue.choices[finish.cue].color : '#ffffff');
+    const { skin, nail } = this.hand.userData.finish;
+    skin.color.set(catalog.glove.choices[finish.glove].color);
+    nail.color.set(finish.glove ? catalog.glove.choices[finish.glove].color : '#c59079');
+    this.applyMaterials();
+    this.dirty = true;
+  }
+
   private applyMaterials() {
     const low = this.quality === 'low';
-    this.world.environment = low ? null : this.environment;
+    this.world.environment = low ? null : this.environment.texture;
     this.world.environmentIntensity = this.quality === 'high' ? .59 : .47;
     if (this.tableFinish) {
       const { cloth, cushion, wood, maps } = this.tableFinish;
+      const color = this.finish.cloth ? catalog.cloth.choices[this.finish.cloth].color : this.t.pockets.length ? '#288069' : '#22648b';
+      cloth.color.set(color); cushion.color.set(color);
+      wood.color.set(catalog.cabinet.choices[this.finish.cabinet].color);
       const high = this.quality === 'high';
       wood.clearcoat = low ? 0 : high ? .34 : .17;
       cloth.sheen = low ? 0 : high ? .16 : .08;
@@ -319,6 +366,8 @@ export class Scene {
       const material = mesh.material;
       material.roughness = { low: .29, medium: .21, high: .18 }[this.quality];
       material.clearcoat = { low: 0, medium: .16, high: .28 }[this.quality];
+      if (this.finish.balls === 1) { material.roughness += .12; material.clearcoat = 0; }
+      if (this.finish.balls === 2) { material.roughness *= .76; material.clearcoat = low ? 0 : .39; }
     }
   }
 
@@ -328,6 +377,9 @@ export class Scene {
   }
 
   reset(t: Table, balls: Ball[]) {
+    const footprint = tableFootprint(t);
+    this.capX = footprint.x + .024;
+    this.capZ = footprint.z + .024;
     disposeGroup(this.set); this.balls.clear(); this.pocketMarks = []; this.t = t; this.snap = true;
     this.dirty = true;
     this.placementRing.scale.setScalar(t.r);
@@ -462,8 +514,10 @@ export class Scene {
       this.dynamic = T.MathUtils.clamp(this.dynamic + (fps < 29 ? -.14 : fps > 49 ? .07 : 0), .62, 1);
       this.perf = this.frameCount = 0;
     }
-    const ratio = Math.min(devicePixelRatio, this.quality === 'low' ? .92 : this.quality === 'medium' ? 1.30 : 1.75) * this.dynamic;
-    if (w !== this.w || h !== this.h || Math.abs(ratio - this.ratio) > .04) {
+    const cap = this.quality === 'low' ? .92 : this.quality === 'medium' ? 1.30 : 1.75;
+    const ratio = Math.min(devicePixelRatio, cap, this.mobile ? 1.24 : Infinity) * this.dynamic;
+    const resized = w !== this.w || h !== this.h;
+    if (resized || Math.abs(ratio - this.ratio) > .04) {
       redraw = true;
       this.w = w; this.h = h; this.ratio = ratio;
       this.renderer.setPixelRatio(ratio);
@@ -481,17 +535,31 @@ export class Scene {
     const focus = hit ? T.MathUtils.clamp(end * .46, .21, .80) : .64;
     const along = T.MathUtils.lerp(.84, focus, railView);
     const at = new T.Vector3(cue.x + x * along, .054, cue.z + z * along);
+    const verticalFov = Math.tan(this.camera.fov * PI / 360);
+    const portrait = this.mobile && w < h;
+    const mobileZoom = 1 + Math.max(0, distance - 1.44) * .23;
+    if (this.mobile && view === 'aim') {
+      const close = aimPoint(cue, x, z, -Math.min(.78, roomLimit));
+      dest.set(close.x, 2.28 + height * .22, close.z);
+    }
     if (view === 'top') {
-      const fov = Math.tan(this.camera.fov * PI / 360);
-      dest.set(0, Math.max((t.x + .28) / this.camera.aspect, t.z + .25) / fov * (.70 + .21 * distance), .0001);
+      const fit = this.mobile
+        ? .06 + mobileZoom * Math.max((portrait ? this.capZ : this.capX) / this.camera.aspect, portrait ? this.capX : this.capZ) / verticalFov
+        : Math.max((t.x + .28) / this.camera.aspect, t.z + .25) / verticalFov * (.70 + .21 * distance);
+      dest.set(0, fit, .0001);
       at.set(0, 0, 0);
     } else if (view === 'follow') {
       const focus = follow ?? cue;
       const scale = .54 + .32 * distance;
-      dest.set(focus.x * .36 - 1.6 * scale, 1.60 + height, focus.z * .45 + 2.12 * scale);
-      at.set(focus.x * .70, .02, focus.z * .75);
+      if (this.mobile) {
+        at.set(focus.x * .13, .03, focus.z * .13);
+        dest.copy(at).add(new T.Vector3(-.58, 2.6, .88));
+      } else {
+        dest.set(focus.x * .36 - 1.6 * scale, 1.60 + height, focus.z * .45 + 2.12 * scale);
+        at.set(focus.x * .70, .02, focus.z * .75);
+      }
     }
-    const f = this.snap ? 1 : 1 - Math.exp(-dt * 9);
+    const f = this.snap || (this.mobile && resized) ? 1 : 1 - Math.exp(-dt * 9);
     this.snap = false;
     this.camera.position.lerp(dest, f);
     this.cameraLook.lerp(at, f);
@@ -507,7 +575,24 @@ export class Scene {
     const lookingDown = (this.camera.position.y - this.cameraLook.y) /
       Math.max(.001, this.camera.position.distanceTo(this.cameraLook));
     const tilt = view === 'aim' ? 0 : Math.max(0, (lookingDown - .90) * 10);
-    this.camera.up.set(0, Math.max(0, 1 - tilt), -tilt).normalize();
+    if (this.mobile) {
+      if (view === 'aim') this.camera.up.copy(UP);
+      else this.camera.up.set(portrait ? 1 : 0, 0, portrait ? 0 : -1);
+      // Fit every corner at rail height in the live frustum, even during camera transitions.
+      if (view !== 'top' || f !== 1) {
+        const back = this.camera.position.clone().sub(this.cameraLook).normalize();
+        const right = this.camera.up.clone().cross(back).normalize();
+        const up = back.clone().cross(right);
+        const p = new T.Vector3();
+        let extra = 0;
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, .06]) {
+          p.set(sx * this.capX, y, sz * this.capZ).sub(this.camera.position);
+          extra = Math.max(extra, p.dot(back) + Math.max(
+            Math.abs(p.dot(right)) / (verticalFov * this.camera.aspect), Math.abs(p.dot(up)) / verticalFov) * mobileZoom);
+        }
+        this.camera.position.addScaledVector(back, extra);
+      }
+    } else this.camera.up.set(0, Math.max(0, 1 - tilt), -tilt).normalize();
     this.camera.lookAt(this.cameraLook);
     const cueKey = [view, shot.angle, shot.side, shot.vertical, shot.elevation, showCue, guide, travel, called,
       placement?.valid, placement?.kitchen].join('|');

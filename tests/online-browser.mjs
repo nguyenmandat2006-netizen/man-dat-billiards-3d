@@ -39,18 +39,21 @@ async function open(mobile = false) {
   socket.addEventListener('message', event => {
     const data = JSON.parse(event.data);
     if (data.method === 'Runtime.exceptionThrown') errors.push(data.params.exceptionDetails.exception?.description);
-    if (data.id) { const resolve = pending.get(data.id); pending.delete(data.id); resolve?.(data.result); }
+    if (data.id) { const done = pending.get(data.id); pending.delete(data.id); done?.(data); }
   });
   await new Promise((resolve, reject) => { socket.addEventListener('open', resolve); socket.addEventListener('error', reject); });
-  const cdp = (method, params = {}) => new Promise(resolve => {
-    pending.set(++id, resolve); socket.send(JSON.stringify({ id, method, params }));
+  const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+    const command = ++id;
+    const timer = setTimeout(() => { pending.delete(command); reject(Error('Browser command timed out: ' + method)); }, 30000);
+    pending.set(command, data => { clearTimeout(timer); if (data.error) reject(Error(data.error.message)); else resolve(data.result); });
+    socket.send(JSON.stringify({ id: command, method, params }));
   });
   await cdp('Runtime.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: mobile ? 900 : 1050, height: mobile ? 450 : 720, deviceScaleFactor: 1, mobile });
   if (mobile) await cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
   await cdp('Page.navigate', { url: site });
   const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result.value;
-  try { await until(() => evaluate('!!document.querySelector("canvas")'), 'game rendered'); }
+  try { await until(() => evaluate('!!document.querySelector("#lobby-online")?.onclick'), 'game lobby rendered'); }
   catch (error) {
     throw Error(JSON.stringify({ message: error.message, errors,
       page: await evaluate('({url: location.href, text: document.body?.innerText.slice(0, 600)})') }));
@@ -65,13 +68,13 @@ async function open(mobile = false) {
 
 try {
   const host = await open(), guest = await open(true);
-  await host.click('nav-online');
+  await host.click('lobby-online');
   await host.value('online-name', 'Host browser');
   await host.evaluate('document.querySelector("#online-entry").requestSubmit()');
   await host.find('online-lobby');
   const code = await host.evaluate('document.querySelector("#dialog-title").textContent.match(/\\d{6}/)[0]');
   assert.match(code, /^\d{6}$/);
-  await guest.click('nav-online');
+  await guest.click('lobby-online');
   await guest.value('online-name', 'Guest phone');
   await guest.value('online-code', code);
   await guest.click('online-join');
