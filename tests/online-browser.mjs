@@ -34,11 +34,18 @@ async function open(mobile = false) {
   }, 'browser page');
   const socket = window.socket = new WebSocket(page.webSocketDebuggerUrl);
   const errors = [];
+  const traffic = { sent: [], received: [] };
   let id = 0;
   const pending = new Map();
   socket.addEventListener('message', event => {
     const data = JSON.parse(event.data);
     if (data.method === 'Runtime.exceptionThrown') errors.push(data.params.exceptionDetails.exception?.description);
+    if (['Network.webSocketFrameSent', 'Network.webSocketFrameReceived'].includes(data.method)) {
+      try {
+        const { type, message, replay } = JSON.parse(data.params.response.payloadData);
+        traffic[data.method.endsWith('Sent') ? 'sent' : 'received'].push({ type, message, frames: replay?.frames.length });
+      } catch { /* Development WebSocket or non-JSON frame. */ }
+    }
     if (data.id) { const done = pending.get(data.id); pending.delete(data.id); done?.(data); }
   });
   await new Promise((resolve, reject) => { socket.addEventListener('open', resolve); socket.addEventListener('error', reject); });
@@ -49,6 +56,7 @@ async function open(mobile = false) {
     socket.send(JSON.stringify({ id: command, method, params }));
   });
   await cdp('Runtime.enable');
+  await cdp('Network.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: mobile ? 900 : 1050, height: mobile ? 450 : 720, deviceScaleFactor: 1, mobile });
   if (mobile) await cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
   await cdp('Page.navigate', { url: site });
@@ -59,7 +67,7 @@ async function open(mobile = false) {
       page: await evaluate('({url: location.href, text: document.body?.innerText.slice(0, 600)})') }));
   }
   return {
-    cdp, errors, evaluate,
+    cdp, errors, traffic, evaluate,
     click: id => evaluate(`document.getElementById(${JSON.stringify(id)}).click()`),
     value: (id, value) => evaluate(`document.getElementById(${JSON.stringify(id)}).value = ${JSON.stringify(value)}`),
     find: id => until(() => evaluate(`!!document.getElementById(${JSON.stringify(id)})`), id),
@@ -86,11 +94,19 @@ try {
   assert.equal(await guest.evaluate('document.querySelector("#power").getAttribute("aria-disabled")'), 'true');
   await host.click('place-confirm');
   await until(() => host.evaluate('document.querySelector("#power").getAttribute("aria-disabled") === "false"'), 'placement accepted');
-  const track = await host.evaluate('(() => {const r=document.querySelector("#power").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height*.25,h:r.height}})()');
-  await host.cdp('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, x:track.x, y:track.y });
-  await host.cdp('Input.dispatchMouseEvent', { type:'mouseMoved', button:'none', buttons:1, x:track.x, y:track.y+track.h*.55 });
-  await host.cdp('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', buttons:0, clickCount:1, x:track.x, y:track.y+track.h*.55 });
-  for (const player of [host, guest]) await until(() => player.evaluate('document.querySelector("#turn-text").textContent === "Bi đang lăn"'), 'official replay');
+  await host.evaluate('document.querySelector("#power").focus({ preventScroll: true })');
+  const arrow = { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 };
+  for (let i = 0; i < 10; i++) await host.cdp('Input.dispatchKeyEvent', { ...arrow, type: 'keyDown', autoRepeat: i > 0 });
+  await until(() => host.evaluate('Number(document.querySelector("#power").getAttribute("aria-valuenow")) >= 45'), 'shot power charged');
+  await host.cdp('Input.dispatchKeyEvent', { ...arrow, type: 'keyUp' });
+  const replaySize = player => player.traffic.received.find(packet => packet.type === 'replay')?.frames;
+  try {
+    const [hostFrames, guestFrames] = await Promise.all([host, guest].map(player => until(() => replaySize(player), 'official replay')));
+    assert.equal(hostFrames, guestFrames);
+    assert.ok(hostFrames > 1);
+  } catch (error) {
+    throw Error(error.message + ' ' + JSON.stringify([host.traffic, guest.traffic]));
+  }
   await guest.cdp('Page.reload');
   await until(() => guest.evaluate('document.querySelector("#match-kind").textContent.includes("ONLINE")'), 'guest restored on reload');
   assert.deepEqual(host.errors, []);
