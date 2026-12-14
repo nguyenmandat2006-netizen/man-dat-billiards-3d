@@ -80,7 +80,7 @@ try {
     await until(() => host.evaluate(`(async () => {
       const names = await caches.keys();
       const prefix = 'man-dat:' + new URL('./', location.href).pathname + ':';
-      return !!navigator.serviceWorker.controller && names.includes(prefix + 'shell-3') && !names.includes(prefix + 'shell-2') &&
+      return !!navigator.serviceWorker.controller && names.includes(prefix + 'shell-4') && !names.includes(prefix + 'shell-3') &&
         !names.includes(prefix + 'shell-1');
     })()`), 'current service worker shell');
   }
@@ -111,12 +111,21 @@ try {
   const arrow = { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 };
   for (let i = 0; i < 10; i++) await host.cdp('Input.dispatchKeyEvent', { ...arrow, type: 'keyDown', autoRepeat: i > 0 });
   await until(() => host.evaluate('Number(document.querySelector("#power").getAttribute("aria-valuenow")) >= 45'), 'shot power charged');
+  await Promise.all([host, guest].map(player => player.evaluate(`(() => {
+    const label = document.querySelector('#camera-label');
+    window.replayViews = [];
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) window.replayViews.push(node.textContent);
+    }).observe(label, { childList: true });
+  })()`)));
   await host.cdp('Input.dispatchKeyEvent', { ...arrow, type: 'keyUp' });
   const replaySize = player => player.traffic.received.find(packet => packet.type === 'replay')?.frames;
   try {
     const [hostFrames, guestFrames] = await Promise.all([host, guest].map(player => until(() => replaySize(player), 'official replay')));
     assert.equal(hostFrames, guestFrames);
     assert.ok(hostFrames > 1);
+    await Promise.all([host, guest].map(player => until(
+      () => player.evaluate('window.replayViews.includes("Theo bi")'), 'cinematic replay view')));
   } catch (error) {
     throw Error(error.message + ' ' + JSON.stringify([host.traffic, guest.traffic]));
   }

@@ -61,8 +61,7 @@ let scene: Scene | undefined;
 let mode = prefs.mode;
 let level = prefs.level;
 let view: View = 'aim';
-let preferredView: View = 'aim';
-let viewSelected = false;
+let preferredView: Exclude<View, 'follow'> = 'aim';
 let suspended = false;
 let manualPause = false;
 let called: Call = null;
@@ -74,7 +73,8 @@ let rolling = false;
 let accumulator = 0;
 let last = performance.now();
 let messageTime = 0;
-let followId: number | undefined;
+let previousStepXZ = new Float64Array(0);
+let havePreviousStep = false;
 let shotAnimation: { shot: Shot; elapsed: number; duration: number; start: number } | null = null;
 let aiAim: { plan: Plan; elapsed: number; from: number } | null = null;
 let token = 0;
@@ -84,7 +84,7 @@ let renderLost = false;
 let pendingBreakDialog = false;
 const paused = () => lobbyActive || dialog.open || manualPause || suspended || renderLost;
 let onlineMatch = false;
-let networkReplay: { replay: Replay; lastFrame: number } | null = null;
+let networkReplay: { replay: Replay; lastFrame: number; elapsed?: number; renderedAt?: number } | null = null;
 let onlineAim: { shot: Shot; warm: boolean; speed: number } | undefined;
 let netPending = false;
 let nextAimPacket = 0;
@@ -128,7 +128,7 @@ function newMatch(nextMode: Mode, nextLevel: number, training: boolean, goal = c
   showLobby(false);
   practicePoints = 0; practicePlacement = false; placementDrag = null; rolling = false;
   shotAnimation = aiAim = null; pendingBreakDialog = false;
-  followId = undefined; push = false; called = null; manualPause = false; accumulator = 0;
+  push = false; called = null; manualPause = false; accumulator = 0;
   power.cancel();
   prefs.mode = mode; prefs.level = level; save();
   ensureScene();
@@ -155,7 +155,7 @@ function setView(v: View) {
 }
 
 function followShot() {
-  if (view !== 'top' || (!gaming() && !viewSelected)) setView('follow');
+  if (preferredView !== 'top') setView('follow');
 }
 
 function gamingLayout() {
@@ -275,7 +275,7 @@ function sync() {
 }
 
 function finish() {
-  rolling = false; accumulator = 0; followId = undefined;
+  rolling = false; accumulator = 0;
   const outcome = judge(game.state, before, events, called, push, game.balls, matchGoal);
   if (practice) {
     const c = cueId(game.state);
@@ -396,7 +396,7 @@ function stagePlan(plan: Plan) {
   }
   called = plan.called; push = false;
   aiAim = { plan, elapsed: 0, from: aim.angle };
-  setView('aim');
+  if (preferredView !== 'top') setView('aim');
 }
 function requestAI() {
   if (aiRequested || isHuman() || paused() || isBusy() || game.state.winner !== null) return;
@@ -424,7 +424,8 @@ function returnPush() {
 
 function frame(now: number) {
   requestAnimationFrame(frame);
-  const dt = Math.min(.12, (now - last) / 1000);
+  const elapsed = (now - last) / 1000;
+  const dt = Math.min(.12, elapsed);
   last = now;
   if (!scene || lobbyActive || document.hidden || renderLost) return;
   if (onlineMatch) renderNetwork(dt, now);
@@ -445,6 +446,7 @@ function frame(now: number) {
         sound.play(contact.miscue ? 'miscue' : 'cue', contact.strength, scene.pan(b.x, b.z));
         shotAnimation = null;
         rolling = true;
+        havePreviousStep = false;
         followShot();
         sync();
       }
@@ -452,10 +454,15 @@ function frame(now: number) {
     if (rolling) {
       accumulator += dt;
       let delay = 0;
+      if (previousStepXZ.length !== game.balls.length * 2) previousStepXZ = new Float64Array(game.balls.length * 2);
       while (accumulator >= STEP) {
+        for (let i = 0; i < game.balls.length; i++) {
+          previousStepXZ[i * 2] = game.balls[i].x;
+          previousStepXZ[i * 2 + 1] = game.balls[i].z;
+        }
+        havePreviousStep = true;
         step(game.balls, game.table, e => {
           events.push(e);
-          if (e.kind === 'ball' && e.strength > .2) followId = e.id === cueId(game.state) ? e.other : e.id;
           if (e.kind === 'ball' || e.kind === 'rail' || e.kind === 'pocket') {
             const a = game.balls.find(b => b.id === e.id);
             const b = e.kind === 'ball' ? game.balls.find(b => b.id === e.other) : undefined;
@@ -485,12 +492,13 @@ function frame(now: number) {
   const preview = positioning ? placementDrag?.preview ?? { x: cue().x, z: cue().z, kitchen: kitchenOnly(), valid: true } : null;
   const showCue = !rolling && game.state.winner === null && cue().state === 'table' && !placing() &&
     (!game.state.placement || aiAim !== null);
-  const following = game.balls.find(b => b.id === followId && b.state === 'table');
+  const sample = view === 'follow' && !onlineMatch && rolling && havePreviousStep
+    ? { previous: previousStepXZ, blend: accumulator / STEP } : undefined;
   const requested = { ...(remote?.shot ?? aim), power: pull };
   const visualShot = shotAnimation?.shot ?? (showCue ? fitCue(cue(), requested, game.table, game.balls) : requested);
   scene.render(game.balls, cue(), visualShot, view, prefs.distance, prefs.height, dt,
     showCue, prefs.guide && !shotAnimation && isHuman() && !game.state.placement && !practicePlacement,
-    animated, called && called !== 'safety' ? called.pocket : null, following, preview);
+    animated, called && called !== 'safety' ? called.pocket : null, sample, preview, Math.min(.25, elapsed));
 }
 
 function show(title: string, content: string) {
@@ -559,8 +567,8 @@ function networkUpdate(packet?: OnlinePacket) {
     rolling = true;
     if (online.now - packet.replay.started < 300) {
       sound.play(packet.cueHit.miscue ? 'miscue' : 'cue', packet.cueHit.strength, scene?.pan(cue().x, cue().z) ?? 0);
-      if (isHuman()) followShot();
     }
+    followShot();
     called = null; push = false;
     sync();
     return;
@@ -601,19 +609,27 @@ function networkUpdate(packet?: OnlinePacket) {
 function renderNetwork(dt: number, now: number) {
   if (networkReplay) {
     const { replay } = networkReplay;
-    const time = (online.now - replay.started) / replay.interval;
+    const serverElapsed = online.now - replay.started;
+    const frameMs = networkReplay.renderedAt === undefined ? 0 : now - networkReplay.renderedAt;
+    networkReplay.renderedAt = now;
+    const predicted = (networkReplay.elapsed ?? serverElapsed - frameMs) + frameMs;
+    // Nudge playback toward the server clock without jumping when latency estimates change.
+    networkReplay.elapsed = predicted + Math.max(-frameMs * .15, Math.min(frameMs * .15, (serverElapsed - predicted) * .12));
+    const time = networkReplay.elapsed / replay.interval;
     if (time >= replay.frames.length) {
       networkReplay = null; rolling = false;
       if (online.state) {
         applyNetworkState(online.state);
-        if (isHuman() && !placing()) setView(preferredView);
+        if (!placing()) setView(preferredView);
       }
     } else if (time >= 0) {
       const tick = Math.floor(time);
       const a = replay.frames[tick], b = replay.frames[Math.min(tick + 1, replay.frames.length - 1)];
       game.balls = a.map((ball, i) => ({
         ...ball, x: ball.x + (b[i].x - ball.x) * (time - tick),
-        y: ball.y + (b[i].y - ball.y) * (time - tick), z: ball.z + (b[i].z - ball.z) * (time - tick),
+        y: ball.y + (b[i].y - ball.y) * (time - tick),
+        vx: ball.vx + (b[i].vx - ball.vx) * (time - tick),
+        vz: ball.vz + (b[i].vz - ball.vz) * (time - tick), z: ball.z + (b[i].z - ball.z) * (time - tick),
       }));
       scene?.roll(game.balls, dt);
       for (const { frame, event } of replay.impacts) if (frame > networkReplay.lastFrame && frame <= tick && tick - frame <= 3) {
@@ -905,9 +921,9 @@ function showSettings() {
 }
 
 btn('camera').onclick = () => {
-  viewSelected = true;
-  preferredView = view === 'top' ? 'aim' : view === 'aim' ? 'follow' : 'top';
-  setView(preferredView);
+  const next = view === 'top' ? 'aim' : view === 'aim' ? 'follow' : 'top';
+  if (next !== 'follow') preferredView = next;
+  setView(next);
 };
 
 function updateSpin(marker = $('spin-mark')) {

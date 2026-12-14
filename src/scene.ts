@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CameraMotion, FollowFocus, type CameraSample } from './camera-motion.ts';
 import { aimPoint, cueOpacity, cushionProximity } from './aim-view.ts';
 import type { Ball, Shot, Table } from './physics.ts';
 import { buildTableModel, tableFootprint } from './table-model.ts';
@@ -112,7 +113,13 @@ export class Scene {
   renderer: T.WebGLRenderer;
   private world = new T.Scene();
   private camera = new T.PerspectiveCamera(42, 1, .025, 36);
-  private cameraLook = new T.Vector3();
+  private readonly motion = new CameraMotion();
+  private readonly followFocus = new FollowFocus();
+  private readonly lookMatrix = new T.Matrix4();
+  private readonly orientation = new T.Quaternion();
+  private cameraSettled = true;
+  private cameraView?: View;
+  private projectionShift = 0;
   private pocketMarks: T.Mesh[] = [];
   private set = new T.Group();
   private room = new T.Group();
@@ -131,7 +138,7 @@ export class Scene {
   private kitchen = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({
     color: '#96e5bc', transparent: true, opacity: .16, depthWrite: false,
   }));
-  private sun = new T.DirectionalLight(0xfff4e4, 1.48);
+  private sun = new T.DirectionalLight(0xfff4e4, 1.08);
   private trace = new T.Line(new T.BufferGeometry(), new T.LineDashedMaterial({
     color: 0xfff0c9, transparent: true, opacity: .7, dashSize: .035, gapSize: .020, depthWrite: false,
   }));
@@ -158,12 +165,11 @@ export class Scene {
   private frameY = 0;
   private frameW = 0;
   private frameH = 0;
-  private projectionView?: View;
   private t!: Table;
   private snap = true;
   private dirty = true;
   private readonly drawnEye = new T.Vector3(Infinity, 0, 0);
-  private readonly drawnTarget = new T.Vector3();
+  private readonly drawnOrientation = new T.Quaternion();
   private drawnCue = '';
 
   constructor(private holder: HTMLElement, mobileDevice = false, private safeFrame?: HTMLElement) {
@@ -182,7 +188,7 @@ export class Scene {
     this.environment = this.roomReflection(mobileDevice ? 128 : 256);
     this.world.environment = this.environment.texture;
     this.world.environmentIntensity = .55;
-    this.world.add(new T.HemisphereLight(0xfff2dc, 0x655343, 1.08), this.sun);
+    this.world.add(new T.HemisphereLight(0xfff2dc, 0x655343, .84), this.sun);
     this.sun.position.set(-.74, 3.6, -.64);
     this.sun.castShadow = true;
     Object.assign(this.sun.shadow.camera, { left: -2.16, right: 2.16, top: 1.71, bottom: -1.71, near: .4, far: 7 });
@@ -267,7 +273,7 @@ export class Scene {
   private buildRoom() {
     const floorMap = grain('#493b33', true, .48);
     floorMap.repeat.set(5, 13);
-    const floor = new T.MeshStandardMaterial({ map: floorMap, roughness: .94 });
+    const floor = new T.MeshStandardMaterial({ map: floorMap, color: '#a39890', roughness: .96, envMapIntensity: .32 });
     const ground = box(this.room, 18, .09, 14, 0, -.83, 0, floor);
     ground.name = 'Lounge floor';
     ground.receiveShadow = false;
@@ -277,7 +283,7 @@ export class Scene {
     const walnut = new T.MeshStandardMaterial({ map: grain('#654638', true), roughness: .52 });
     const upholstery = mat('#314837', .88);
     const brass = mat('#aa8655', .36, .48);
-    const bulb = new T.MeshBasicMaterial({ color: '#dbab77' });
+    const bulb = new T.MeshBasicMaterial({ color: '#a7855e' });
     const architecture = new T.Group();
     architecture.name = 'Perimeter architecture';
     this.room.add(architecture);
@@ -318,14 +324,17 @@ export class Scene {
       cylinder(fixtures, .004, .004, .9, x, 1.93, 0, panel);
       cylinder(fixtures, .086, .184, .15, x, 1.46, 0, panel, 32);
       cylinder(fixtures, .174, .174, .009, x, 1.376, 0, bulb, 32);
-      const lamp = new T.SpotLight(0xfff1df, x === 0 ? 2.42 : 2.16, 4.5, .64, .71, 2);
+      const lamp = new T.SpotLight(0xfff3e6, x === 0 ? 5.35 : 5.05, 2.35, .64, .68, 2);
       lamp.position.set(x, 1.36, 0);
       lamp.target.position.set(x * .84, -.02, 0);
       lamp.name = 'Table downlight';
       this.room.add(lamp, lamp.target);
     }
     fixtures.traverse(o => o.layers.set(CEILING_DECOR_LAYER));
-    architecture.traverse(o => { o.receiveShadow = false; });
+    architecture.traverse(o => {
+      o.receiveShadow = false;
+      if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial) o.material.envMapIntensity = .42;
+    });
   }
 
   settings(quality: Quality) {
@@ -449,7 +458,8 @@ export class Scene {
   }
 
   render(balls: Ball[], cue: Ball, shot: Shot, view: View, distance: number, height: number, dt: number,
-    showCue: boolean, guide: boolean, travel: number, called: number | null, follow: Ball | undefined, placement: PlacementPreview | null) {
+    showCue: boolean, guide: boolean, travel: number, called: number | null, sample: CameraSample | undefined,
+    placement: PlacementPreview | null, cameraDt = dt) {
     const t = this.t;
     let redraw = this.dirty;
     this.placementRing.visible = placement !== null;
@@ -530,7 +540,7 @@ export class Scene {
 
     const w = this.holder.clientWidth, h = this.holder.clientHeight;
     if (!w || !h) return;
-    this.perf += dt;
+    this.perf += cameraDt;
     this.frameCount++;
     if (this.perf > 2) {
       const fps = this.frameCount / this.perf;
@@ -551,14 +561,17 @@ export class Scene {
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h, false);
     }
-    if (reframed || view !== this.projectionView) {
+    const snap = this.snap || (Boolean(this.safeFrame) && reframed);
+    const changedView = view !== this.cameraView;
+    const horizontal = view === 'aim' ? 0 : (w - frameW) / 2 - frameX;
+    const projectionShift = snap ? horizontal : T.MathUtils.damp(this.projectionShift, horizontal, 10, cameraDt);
+    if (reframed || Math.abs(projectionShift - this.projectionShift) > .01) {
       redraw = true;
-      this.projectionView = view;
+      this.projectionShift = projectionShift;
       this.frameW = frameW; this.frameH = frameH; this.frameX = frameX; this.frameY = frameY;
       if (this.safeFrame) {
         // Shift the projection centre, while rendering into the entire canvas.
-        const horizontal = view === 'aim' ? 0 : (w - frameW) / 2 - frameX;
-        this.camera.setViewOffset(w, h, horizontal, (h - frameH) / 2 - frameY, w, h);
+        this.camera.setViewOffset(w, h, projectionShift, (h - frameH) / 2 - frameY, w, h);
       } else {
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
@@ -586,59 +599,59 @@ export class Scene {
       dest.set(0, fit, .0001);
       at.set(0, 0, 0);
     } else if (view === 'follow') {
-      const focus = follow ?? cue;
-      const scale = .54 + .32 * distance;
-      if (framed) {
-        at.set(focus.x * .13, .03, focus.z * .13);
-        dest.copy(at).add(new T.Vector3(-.58, 2.6, .88));
-      } else {
-        dest.set(focus.x * .36 - 1.6 * scale, 1.60 + height, focus.z * .45 + 2.12 * scale);
-        at.set(focus.x * .70, .02, focus.z * .75);
-      }
+      if (changedView) this.followFocus.reset(cue);
+      this.followFocus.update(cue, balls, cameraDt, sample);
+      const { center, spread } = this.followFocus;
+      at.set(center.x * .29, .035, center.z * .29);
+      const widen = 1 + .16 * spread;
+      dest.set(-.73, 2.36, 1.05).multiplyScalar(widen).add(at);
     }
-    const f = this.snap || (framed && reframed) ? 1 : 1 - Math.exp(-dt * 9);
+
+    const back = dest.clone().sub(at).normalize();
+    const up = framed && view !== 'aim' ? new T.Vector3(portrait ? 1 : 0, 0, portrait ? 0 : -1) : UP;
+    if (view === 'follow') {
+      // Fit the destination before smoothing so the frustum never pushes the live camera abruptly.
+      const right = up.clone().cross(back).normalize();
+      const vertical = back.clone().cross(right);
+      const p = new T.Vector3();
+      let extra = 0;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, .06]) {
+        p.set(sx * this.capX, y, sz * this.capZ).sub(dest);
+        extra = Math.max(extra, p.dot(back) + Math.max(
+          Math.abs(p.dot(right)) / safeHorizontal, Math.abs(p.dot(vertical)) / safeVertical) * frameZoom);
+      }
+      dest.addScaledVector(back, extra);
+    }
+
+    if (changedView) this.cameraSettled = false;
+    this.cameraView = view;
     this.snap = false;
-    this.camera.position.lerp(dest, f);
-    this.cameraLook.lerp(at, f);
-    if (view === 'aim') {
-      // Smooth distance and height while keeping both ends of the sightline on the shot axis.
-      const back = (cue.x - this.camera.position.x) * x + (cue.z - this.camera.position.z) * z;
-      const aligned = aimPoint(cue, x, z, -T.MathUtils.clamp(back, .56, roomLimit));
+    this.orientation.setFromRotationMatrix(this.lookMatrix.lookAt(dest, at, up));
+    if (snap) {
+      this.motion.reset();
+      this.camera.position.copy(dest);
+      this.camera.quaternion.copy(this.orientation);
+      this.cameraSettled = true;
+    } else if (view === 'aim' && this.cameraSettled) {
+      // Live aiming responds immediately on-axis once the cinematic transition has settled.
+      this.camera.position.lerp(dest, 1 - Math.exp(-cameraDt * 9));
+      const depth = (cue.x - this.camera.position.x) * x + (cue.z - this.camera.position.z) * z;
+      const aligned = aimPoint(cue, x, z, -T.MathUtils.clamp(depth, .56, roomLimit));
       this.camera.position.x = aligned.x;
       this.camera.position.z = aligned.z;
-      this.cameraLook.x = at.x;
-      this.cameraLook.z = at.z;
+      this.camera.quaternion.setFromRotationMatrix(this.lookMatrix.lookAt(this.camera.position, at, up));
+    } else {
+      this.cameraSettled = this.motion.update(this.camera.position, this.camera.quaternion, dest, this.orientation, cameraDt);
+      if (this.cameraSettled) this.motion.reset();
     }
-    const lookingDown = (this.camera.position.y - this.cameraLook.y) /
-      Math.max(.001, this.camera.position.distanceTo(this.cameraLook));
-    const tilt = view === 'aim' ? 0 : Math.max(0, (lookingDown - .90) * 10);
-    if (framed) {
-      if (view === 'aim') this.camera.up.copy(UP);
-      else this.camera.up.set(portrait ? 1 : 0, 0, portrait ? 0 : -1);
-      // Keep the entire table in the overview and tracking views, including during transitions.
-      if (view === 'follow' || (view === 'top' && f !== 1)) {
-        const back = this.camera.position.clone().sub(this.cameraLook).normalize();
-        const right = this.camera.up.clone().cross(back).normalize();
-        const up = back.clone().cross(right);
-        const p = new T.Vector3();
-        let extra = 0;
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, .06]) {
-          p.set(sx * this.capX, y, sz * this.capZ).sub(this.camera.position);
-          extra = Math.max(extra, p.dot(back) + Math.max(
-            Math.abs(p.dot(right)) / safeHorizontal, Math.abs(p.dot(up)) / safeVertical) * frameZoom);
-        }
-        this.camera.position.addScaledVector(back, extra);
-      }
-    } else this.camera.up.set(0, Math.max(0, 1 - tilt), -tilt).normalize();
-    this.camera.lookAt(this.cameraLook);
     const cueKey = [view, shot.angle, shot.side, shot.vertical, shot.elevation, showCue, guide, travel, called,
       placement?.valid, placement?.kitchen].join('|');
     if (!redraw && cueKey === this.drawnCue && this.drawnEye.distanceToSquared(this.camera.position) < 1e-8 &&
-      this.drawnTarget.distanceToSquared(this.cameraLook) < 1e-8) return;
+      Math.abs(this.drawnOrientation.dot(this.camera.quaternion)) > 1 - 1e-9) return;
     this.dirty = false;
     this.drawnCue = cueKey;
     this.drawnEye.copy(this.camera.position);
-    this.drawnTarget.copy(this.cameraLook);
+    this.drawnOrientation.copy(this.camera.quaternion);
     this.renderer.render(this.world, this.camera);
   }
 }

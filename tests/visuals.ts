@@ -112,7 +112,7 @@ if (view === 'cabinet') {
   };
   for (const view of ['aim', 'top', 'follow'] satisfies View[]) {
     game.render([sample], sample, { angle: 0, power: 0, side: 0, vertical: 0, elevation: 0 },
-      view, 1.44, .45, 1 / 60, false, false, 0, null, sample, null);
+      view, 1.44, .45, 1 / 60, false, false, 0, null, undefined, null);
   }
   document.body.dataset.occlusionVerified = String(clearViews === 3);
   let checkedFrustums = 0;
@@ -145,7 +145,7 @@ if (view === 'cabinet') {
       activeView = view;
       game.snapView();
       game.render([sample], sample, { angle: 0, power: 0, side: 0, vertical: 0, elevation: 0 },
-        view, 1.44, .45, 1 / 60, false, false, 0, null, sample, null);
+        view, 1.44, .45, 1 / 60, false, false, 0, null, undefined, null);
     }
   }
   document.body.dataset.mobileFrustumVerified = String(cameraFramingVerified && checkedFrustums === 9);

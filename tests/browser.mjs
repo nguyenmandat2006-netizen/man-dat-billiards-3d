@@ -491,7 +491,7 @@ try {
     await mkdir(destination, { recursive: true });
     const save = async name => {
       await rendered();
-      await delay(name.includes('toan-ban') ? 1300 : 700);
+      await delay(/toan-ban|goc-ngam|ngam-sat-bang/.test(name) ? 1450 : 700);
       await rendered();
       const result = await cdp('Page.captureScreenshot', { format: 'png' });
       await writeFile(join(destination, name + '.png'), Buffer.from(result.data, 'base64'));
@@ -501,6 +501,27 @@ try {
       await ev('document.querySelector("#graphics").value = ' + JSON.stringify(value));
       await click('save-prefs');
       await until(() => ev('!document.querySelector("dialog").open'), 'settings closed for screenshot');
+    };
+    const fullBreak = async mobile => {
+      while (await cameraLabel() !== 'Góc ngắm') await click('camera');
+      const slider = await getSlider();
+      const release = slider.y + slider.h + 1;
+      if (mobile) {
+        await touch('touchStart', [{ x: slider.x, y: slider.y, id: 2 }]);
+        await touch('touchMove', [{ x: slider.x, y: release, id: 2 }]);
+        await until(async () => (await percent()) === 100, 'mobile full break charged');
+        await touch('touchEnd', []);
+      } else {
+        await mouse('mousePressed', slider.x, slider.y);
+        await mouse('mouseMoved', slider.x, release);
+        await until(async () => (await percent()) === 100, 'desktop full break charged');
+        await mouse('mouseReleased', slider.x, release);
+      }
+      await waitStatus('Bi đang lăn');
+      assert.equal(await cameraLabel(), 'Theo bi');
+      await save(mobile ? '19-de-ba-100-mobile' : '18-de-ba-100-desktop');
+      await until(async () => (await status()) !== 'Bi đang lăn', 'break settled', 45000);
+      assert.equal(await cameraLabel(), 'Góc ngắm');
     };
     const pocketsOnly = process.env.BILLIARDS_POCKETS_ONLY === '1';
     const mobileShots = process.env.BILLIARDS_MOBILE_SHOTS === '1';
@@ -550,6 +571,9 @@ try {
     await waitStatus('Bi đang lăn');
     assert.equal(await cameraLabel(), 'Theo bi');
     await save('09-camera-theo-bi');
+    await newMatch('eight', true);
+    await click('place-confirm');
+    await fullBreak(false);
     await newMatch('nine');
     await click('place-confirm');
     await click('camera');
@@ -567,6 +591,7 @@ try {
     await newMatch('eight');
     await save('14-mobile-ngang-dat-bi');
     await click('place-confirm');
+    while (await cameraLabel() !== 'Góc ngắm') await click('camera');
     if (mobileShots) {
       await quality('medium');
       await save('03-mobile-ngang-goc-ngam');
@@ -575,7 +600,13 @@ try {
       await quality('high');
       await save('05-mobile-ngang-muc-cao');
       await quality('medium');
-    } else await save('15-mobile-ngang-thi-dau');
+    } else {
+      await quality('medium');
+      await save('15-mobile-ngang-thi-dau');
+      await newMatch('eight', true);
+      await click('place-confirm');
+      await fullBreak(true);
+    }
     await setting(390, 844, true);
     await save('16-mobile-doc-huong-dan');
     }
@@ -611,7 +642,7 @@ try {
       await save('13-sau-lo-dien-thoai-ngang');
     }
     assert.deepEqual(errors, []);
-    console.log('Captured ' + (pocketsOnly ? 4 : mobileShots ? 6 : 17) + ' WebGL screenshots in ' + destination);
+    console.log('Captured ' + (pocketsOnly ? 4 : mobileShots ? 6 : 19) + ' WebGL screenshots in ' + destination);
   }
 } finally {
   await galleryServer?.close();
