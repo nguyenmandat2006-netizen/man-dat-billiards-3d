@@ -116,15 +116,23 @@ if (view === 'cabinet') {
   }
   document.body.dataset.occlusionVerified = String(clearViews === 3);
   let checkedFrustums = 0;
-  let wholeTable = true;
+  let cameraFramingVerified = true;
+  let activeView: View = 'top';
   const footprint = tableFootprint(table);
   game.renderer.render = (_world, eye) => {
     eye.updateMatrixWorld();
-    for (const x of [-footprint.x, footprint.x]) for (const z of [-footprint.z, footprint.z]) {
-      const point = new T.Vector3(x, .054, z).project(eye);
+    const points = activeView === 'aim'
+      ? [new T.Vector3(sample.x, table.r, sample.z), new T.Vector3(sample.x + .75, table.r, sample.z)]
+      : [-footprint.x, footprint.x].flatMap(x => [-footprint.z, footprint.z].map(z => new T.Vector3(x, .054, z)));
+    if (activeView === 'aim') {
+      cameraFramingVerified &&= eye.position.y < .95 && Math.abs(eye.position.z - sample.z) < 1e-6 &&
+        Math.abs(eye.getWorldDirection(new T.Vector3()).z) < 1e-6;
+    }
+    for (const point of points) {
+      point.project(eye);
       const screenX = (point.x + 1) * holder.clientWidth / 2;
       const screenY = (1 - point.y) * holder.clientHeight / 2;
-      wholeTable &&= screenX >= safeFrame.offsetLeft && screenX <= safeFrame.offsetLeft + safeFrame.offsetWidth &&
+      cameraFramingVerified &&= screenX >= safeFrame.offsetLeft && screenX <= safeFrame.offsetLeft + safeFrame.offsetWidth &&
         screenY >= safeFrame.offsetTop && screenY <= safeFrame.offsetTop + safeFrame.offsetHeight && Math.abs(point.z) <= 1;
     }
     checkedFrustums++;
@@ -134,11 +142,13 @@ if (view === 'cabinet') {
     holder.style.width = width + 'px'; holder.style.height = height + 'px';
     safeFrame.style.inset = '53px 54px 48px 68px';
     for (const view of ['top', 'follow', 'aim'] satisfies View[]) {
+      activeView = view;
+      game.snapView();
       game.render([sample], sample, { angle: 0, power: 0, side: 0, vertical: 0, elevation: 0 },
         view, 1.44, .45, 1 / 60, false, false, 0, null, sample, null);
     }
   }
-  document.body.dataset.mobileFrustumVerified = String(wholeTable && checkedFrustums === 9);
+  document.body.dataset.mobileFrustumVerified = String(cameraFramingVerified && checkedFrustums === 9);
   game.renderer.dispose();
   holder.remove();
 } else {

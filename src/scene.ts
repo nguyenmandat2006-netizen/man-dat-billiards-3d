@@ -35,7 +35,7 @@ function texture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => vo
   tx.anisotropy = 4;
   return tx;
 }
-function grain(color: string, wood = false) {
+function grain(color: string, wood = false, contrast = 1) {
   const size = wood ? 512 : 256;
   const tx = texture(size, size, c => {
     c.fillStyle = color; c.fillRect(0, 0, size, size);
@@ -46,7 +46,7 @@ function grain(color: string, wood = false) {
       const pores = Math.max(0, Math.sin(wave * 79 + .85 * Math.cos(u * 4))) ** 9;
       const fibers = wood ? 1 + .17 * Math.sin(wave * 6 + 1.6 * Math.sin(v * 2)) +
         .080 * Math.sin(wave * 29) - pores * .22 : 1 + .038 * Math.sin(v * 64) * Math.cos(u * 64);
-      const shade = fibers + (Math.random() - .5) * (wood ? .04 : .105);
+      const shade = 1 + (fibers - 1 + (Math.random() - .5) * (wood ? .04 : .105)) * contrast;
       const offset = 4 * (y * size + x);
       for (let channel = 0; channel < 3; channel++) data[offset + channel] *= shade;
     }
@@ -158,6 +158,7 @@ export class Scene {
   private frameY = 0;
   private frameW = 0;
   private frameH = 0;
+  private projectionView?: View;
   private t!: Table;
   private snap = true;
   private dirty = true;
@@ -170,7 +171,8 @@ export class Scene {
       antialias: !mobileDevice, alpha: false, powerPreference: mobileDevice ? 'default' : 'high-performance',
     });
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.11;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.outputColorSpace = T.SRGBColorSpace;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.renderer.domElement.setAttribute('aria-label', 'Bàn bida 3D. Kéo để đổi hướng ngắm.');
     this.renderer.domElement.tabIndex = 0;
@@ -179,8 +181,8 @@ export class Scene {
     this.world.fog = new T.Fog('#141b1c', 5.1, 11);
     this.environment = this.roomReflection(mobileDevice ? 128 : 256);
     this.world.environment = this.environment.texture;
-    this.world.environmentIntensity = .52;
-    this.world.add(new T.HemisphereLight(0xeaf4ff, 0x58413a, 1.18), this.sun);
+    this.world.environmentIntensity = .55;
+    this.world.add(new T.HemisphereLight(0xfff2dc, 0x655343, 1.08), this.sun);
     this.sun.position.set(-.74, 3.6, -.64);
     this.sun.castShadow = true;
     Object.assign(this.sun.shadow.camera, { left: -2.16, right: 2.16, top: 1.71, bottom: -1.71, near: .4, far: 7 });
@@ -263,14 +265,18 @@ export class Scene {
   }
 
   private buildRoom() {
-    const floorMap = grain('#313635'); floorMap.repeat.set(10, 12);
+    const floorMap = grain('#493b33', true, .48);
+    floorMap.repeat.set(5, 13);
     const floor = new T.MeshStandardMaterial({ map: floorMap, roughness: .94 });
     const ground = box(this.room, 18, .09, 14, 0, -.83, 0, floor);
     ground.name = 'Lounge floor';
     ground.receiveShadow = false;
-    const plaster = mat('#283231', .92), panel = mat('#202726', .84);
+    const plaster = mat('#29352e', .92), panel = mat('#182823', .84);
     this.wallFinish = plaster;
-    const trim = mat('#523e31', .68, .16);
+    const trim = mat('#765947', .56, .18);
+    const walnut = new T.MeshStandardMaterial({ map: grain('#654638', true), roughness: .52 });
+    const upholstery = mat('#314837', .88);
+    const brass = mat('#aa8655', .36, .48);
     const bulb = new T.MeshBasicMaterial({ color: '#dbab77' });
     const architecture = new T.Group();
     architecture.name = 'Perimeter architecture';
@@ -285,11 +291,24 @@ export class Scene {
       box(architecture, 6.8, .018, .026, 0, -.068, sign * 4.245, trim);
       for (const z of [-2.64, 0, 2.64]) {
         box(architecture, .036, 2.02, 2.57, sign * 3.547, 1.08, z, panel);
-        box(architecture, .010, .014, .95, sign * 3.521, 1.02, z, bulb);
+        box(architecture, .027, .062, 1.05, sign * 3.502, 1.02, z, brass);
+        box(architecture, .012, .018, .92, sign * 3.485, 1.02, z, bulb);
+        for (const end of [-1, 1]) {
+          box(architecture, .038, 1.97, .064, sign * 3.51, 1.08, z + end * 1.22, walnut);
+        }
+        box(architecture, .34, .25, 1.90, sign * 3.36, -.65, z, walnut);
+        box(architecture, .36, .085, 1.90, sign * 3.36, -.49, z, upholstery);
+        box(architecture, .084, .27, 1.90, sign * 3.49, -.31, z, upholstery);
       }
       for (const x of [-2.22, 0, 2.22]) {
         box(architecture, 2.16, 2.02, .036, x, 1.08, sign * 4.265, panel);
-        box(architecture, .86, .014, .010, x, 1.02, sign * 4.239, bulb);
+        box(architecture, 1.12, .062, .029, x, 1.02, sign * 4.237, brass);
+        box(architecture, .94, .018, .012, x, 1.02, sign * 4.217, bulb);
+        for (const end of [-1, 1]) {
+          box(architecture, .062, 1.97, .042, x + end * 1.00, 1.08, sign * 4.222, walnut);
+        }
+        box(architecture, 1.92, .36, .28, x, -.60, sign * 4.09, walnut);
+        box(architecture, 1.96, .025, .31, x, -.412, sign * 4.09, trim);
       }
     }
     const fixtures = new T.Group();
@@ -303,7 +322,6 @@ export class Scene {
       lamp.position.set(x, 1.36, 0);
       lamp.target.position.set(x * .84, -.02, 0);
       lamp.name = 'Table downlight';
-      lamp.userData.detail = x !== 0;
       this.room.add(lamp, lamp.target);
     }
     fixtures.traverse(o => o.layers.set(CEILING_DECOR_LAYER));
@@ -315,11 +333,14 @@ export class Scene {
     this.dirty = true;
     this.dynamic = 1;
     this.ratio = 0;
-    this.renderer.shadowMap.enabled = quality === 'high' && !this.mobile;
+    this.renderer.shadowMap.enabled = quality === 'high' || (quality === 'medium' && !this.mobile);
+    const shadowSize = quality === 'high' && !this.mobile ? 1024 : 512;
+    if (this.sun.shadow.mapSize.x !== shadowSize) {
+      this.sun.shadow.mapSize.setScalar(shadowSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
     this.applyMaterials();
-    this.room.traverse(o => {
-      if (o.userData.detail) o.visible = quality !== 'low';
-    });
   }
 
   mobileLayout(mobile: boolean) {
@@ -334,7 +355,7 @@ export class Scene {
     const color = catalog.room.choices[finish.room].color;
     (this.world.background as T.Color).set(color);
     (this.world.fog as T.Fog).color.set(color);
-    this.wallFinish?.color.set(finish.room ? color : '#283231');
+    this.wallFinish?.color.set(finish.room ? color : '#29352e');
     this.cueFinish?.color.set(finish.cue ? catalog.cue.choices[finish.cue].color : '#ffffff');
     const { skin, nail } = this.hand.userData.finish;
     skin.color.set(catalog.glove.choices[finish.glove].color);
@@ -344,34 +365,32 @@ export class Scene {
   }
 
   private applyMaterials() {
-    const low = this.quality === 'low';
-    this.world.environment = low ? null : this.environment.texture;
-    this.world.environmentIntensity = this.quality === 'high' ? .59 : .47;
+    this.world.environment = this.environment.texture;
     if (this.tableFinish) {
       const { cloth, cushion, wood, maps } = this.tableFinish;
-      const color = this.finish.cloth ? catalog.cloth.choices[this.finish.cloth].color : this.t.pockets.length ? '#288069' : '#22648b';
+      const color = this.finish.cloth ? catalog.cloth.choices[this.finish.cloth].color : this.t.pockets.length ? '#207459' : '#22648b';
       cloth.color.set(color); cushion.color.set(color);
       wood.color.set(catalog.cabinet.choices[this.finish.cabinet].color);
       const high = this.quality === 'high';
-      wood.clearcoat = low ? 0 : high ? .34 : .17;
-      cloth.sheen = low ? 0 : high ? .16 : .08;
+      wood.clearcoat = .31;
+      cloth.sheen = .13;
       for (const material of [cloth, cushion]) {
-        const normal = low ? null : maps.normal;
+        const normal = maps.normal;
         const roughness = high ? maps.roughness : null;
         if (material.normalMap !== normal || material.roughnessMap !== roughness) {
           material.normalMap = normal; material.roughnessMap = roughness;
           material.needsUpdate = true;
         }
-        material.normalScale.setScalar(high ? .30 : .14);
+        material.normalScale.setScalar(.24);
       }
     }
     for (const { mesh } of this.balls.values()) {
       mesh.geometry = sphere(this.t.r, this.quality);
       const material = mesh.material;
-      material.roughness = { low: .29, medium: .21, high: .18 }[this.quality];
-      material.clearcoat = { low: 0, medium: .16, high: .28 }[this.quality];
+      material.roughness = .20;
+      material.clearcoat = .25;
       if (this.finish.balls === 1) { material.roughness += .12; material.clearcoat = 0; }
-      if (this.finish.balls === 2) { material.roughness *= .76; material.clearcoat = low ? 0 : .39; }
+      if (this.finish.balls === 2) { material.roughness *= .76; material.clearcoat = .39; }
     }
   }
 
@@ -519,7 +538,7 @@ export class Scene {
       this.perf = this.frameCount = 0;
     }
     const cap = this.quality === 'low' ? .92 : this.quality === 'medium' ? 1.30 : 1.75;
-    const ratio = Math.min(devicePixelRatio, cap, this.mobile ? 1.24 : Infinity) * this.dynamic;
+    const ratio = Math.min(devicePixelRatio, cap, this.mobile ? (this.quality === 'high' ? 1.5 : 1.24) : Infinity) * this.dynamic;
     const resized = w !== this.w || h !== this.h;
     const frameW = this.safeFrame?.offsetWidth || w;
     const frameH = this.safeFrame?.offsetHeight || h;
@@ -532,12 +551,14 @@ export class Scene {
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h, false);
     }
-    if (reframed) {
+    if (reframed || view !== this.projectionView) {
       redraw = true;
+      this.projectionView = view;
       this.frameW = frameW; this.frameH = frameH; this.frameX = frameX; this.frameY = frameY;
       if (this.safeFrame) {
         // Shift the projection centre, while rendering into the entire canvas.
-        this.camera.setViewOffset(w, h, (w - frameW) / 2 - frameX, (h - frameH) / 2 - frameY, w, h);
+        const horizontal = view === 'aim' ? 0 : (w - frameW) / 2 - frameX;
+        this.camera.setViewOffset(w, h, horizontal, (h - frameH) / 2 - frameY, w, h);
       } else {
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
@@ -558,10 +579,6 @@ export class Scene {
     const portrait = framed && w < h;
     const frameZoom = 1 + Math.max(0, distance - 1.44) * .23;
     const safeHorizontal = verticalFov * frameW / h, safeVertical = verticalFov * frameH / h;
-    if (framed && view === 'aim') {
-      const close = aimPoint(cue, x, z, -Math.min(.78, roomLimit));
-      dest.set(close.x, 2.28 + height * .22, close.z);
-    }
     if (view === 'top') {
       const fit = framed
         ? .06 + frameZoom * Math.max((portrait ? this.capZ : this.capX) / safeHorizontal, (portrait ? this.capX : this.capZ) / safeVertical)
@@ -598,8 +615,8 @@ export class Scene {
     if (framed) {
       if (view === 'aim') this.camera.up.copy(UP);
       else this.camera.up.set(portrait ? 1 : 0, 0, portrait ? 0 : -1);
-      // Fit every corner at rail height in the live frustum, even during camera transitions.
-      if (view !== 'top' || f !== 1) {
+      // Keep the entire table in the overview and tracking views, including during transitions.
+      if (view === 'follow' || (view === 'top' && f !== 1)) {
         const back = this.camera.position.clone().sub(this.cameraLook).normalize();
         const right = this.camera.up.clone().cross(back).normalize();
         const up = back.clone().cross(right);

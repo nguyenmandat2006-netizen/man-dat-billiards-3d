@@ -53,11 +53,11 @@
     <div class="match-hud">
       <button type="button" class="icon-button hud-pause" id="pause" aria-label="Menu trận đấu" title="Menu trận đấu"><span class="pause-icon" aria-hidden="true"></span></button>
       <div class="scoreboard" id="scoreboard" aria-label="Bảng điểm">
-        <div id="human-card" class="player current"><strong id="human-name">Bạn</strong><span id="human-score" class="score">0</span></div>
+        <div id="human-card" class="player current"><span id="human-avatar" class="match-avatar" aria-hidden="true"></span><strong id="human-name">Bạn</strong><span id="human-score" class="score">0</span></div>
         <span class="score-divider">:</span>
-        <div id="rival-card" class="player rival"><span id="ai-score" class="score">0</span><strong id="ai-name">AI</strong></div>
+        <div id="rival-card" class="player rival"><span id="ai-score" class="score">0</span><strong id="ai-name">AI</strong><span id="rival-avatar" class="match-avatar" aria-hidden="true"></span></div>
       </div>
-      <button type="button" id="camera" class="icon-button hud-camera" title="Đổi góc nhìn"><span class="camera-icon" aria-hidden="true"></span><span id="camera-label" class="screen-reader">Toàn bàn</span></button>
+      <button type="button" id="camera" class="icon-button hud-camera" title="Đổi góc nhìn"><span class="camera-icon" aria-hidden="true"></span><span id="camera-label" class="screen-reader">Góc ngắm</span></button>
       <button type="button" id="spin" aria-label="Chỉnh ép phê" class="spin-ball" title="Chỉnh ép phê"><span id="spin-mark"></span></button>
       <div class="power-control" id="power-control">
         <span class="power-label" aria-hidden="true">LỰC</span>
@@ -68,7 +68,7 @@
       </div>
       <div class="match-status">
         <div class="turn-note" role="status" aria-live="polite"><span id="turn-dot" class="live-dot"></span><span id="turn-text">Lượt của bạn</span></div>
-        <span id="target-label"></span>
+        <div class="target-note"><span id="target-ball" aria-hidden="true" hidden></span><span id="target-label"></span></div>
         <div class="table-message" id="table-message" role="status" hidden></div>
       </div>
       <div class="extra-actions">

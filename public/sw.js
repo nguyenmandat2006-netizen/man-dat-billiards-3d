@@ -1,6 +1,6 @@
 const scope = new URL(self.registration.scope);
 const prefix = 'man-dat:' + scope.pathname + ':';
-const version = prefix + 'shell-2';
+const version = prefix + 'shell-3';
 const shell = new URL('index.html', scope).href;
 
 self.addEventListener('install', event => {

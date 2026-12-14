@@ -3,6 +3,7 @@ import './match.css';
 import { active, canPlace, carom, fitCue, moving, place, rack, spot, STEP, step, strike, type Ball, type Event, type Mode, type Shot } from './physics.ts';
 import { applyOutcome, automaticCall, cueId, judge, LEVELS, MODES, newTable, opponent, targets, type Call } from './rules.ts';
 import { Scene, type PlacementPreview, type Quality, type View } from './scene.ts';
+import { ballColor } from './ball-colors.ts';
 import { PullPower } from './power.ts';
 import { Sound } from './sound.ts';
 import type { Plan } from './ai.ts';
@@ -60,7 +61,7 @@ let scene: Scene | undefined;
 let mode = prefs.mode;
 let level = prefs.level;
 let view: View = 'aim';
-let preferredView: View = 'top';
+let preferredView: View = 'aim';
 let viewSelected = false;
 let suspended = false;
 let manualPause = false;
@@ -193,6 +194,20 @@ function placementStatus() {
   }
 }
 
+function renderAvatar(id: string, name: string, photo = '') {
+  const icon = $(id);
+  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase('vi-VN') || '8';
+  const validPhoto = /^data:image\/(?:png|jpeg|webp);base64,/.test(photo);
+  const existing = icon.firstElementChild;
+  if (validPhoto) {
+    if (existing instanceof HTMLImageElement && existing.getAttribute('src') === photo) return;
+    const image = new Image();
+    image.src = photo;
+    image.alt = '';
+    icon.replaceChildren(image);
+  } else if (icon.textContent !== initial) icon.textContent = initial;
+}
+
 function sync() {
   const state = game.state;
   const c = cueId(state);
@@ -203,8 +218,13 @@ function sync() {
   $('arena').classList.toggle('placing', Boolean(state.placement || practicePlacement) && !state.breakChoice && !busy);
   $('arena').dataset.mode = mode;
   $('arena').dataset.online = String(onlineMatch);
-  $('human-name').textContent = onlineMatch ? online.state?.players[0]?.name ?? 'Người chơi 1' : prefs.name;
-  $('ai-name').textContent = onlineMatch ? online.state?.players[1]?.name ?? 'Người chơi 2' : 'AI';
+  const firstName = onlineMatch ? online.state?.players[0]?.name ?? 'Người chơi 1' : prefs.name;
+  const secondName = onlineMatch ? online.state?.players[1]?.name ?? 'Người chơi 2' : 'AI';
+  const localSeat = onlineMatch ? online.session?.seat : 0;
+  $('human-name').textContent = firstName;
+  $('ai-name').textContent = secondName;
+  renderAvatar('human-avatar', firstName, localSeat === 0 ? avatar : '');
+  renderAvatar('rival-avatar', secondName, localSeat === 1 ? avatar : '');
   const series = !onlineMatch && !practice && !carom(mode) && matchGoal > 1;
   $('human-score').textContent = String(practice ? practicePoints : series ? rackWins[0] : state.scores[0]);
   $('ai-score').textContent = String(series ? rackWins[1] : state.scores[1]);
@@ -240,6 +260,14 @@ function sync() {
   } else if (carom(mode)) label = mode === 'libre' ? 'Chạm cả hai bi' : 'Đủ 3 băng';
   else if (state.groups[state.turn]) {
     label = allowed.includes(8) ? 'Bi mục tiêu · 8' : state.groups[state.turn] === 'solids' ? 'Bi trơn' : 'Bi sọc';
+  }
+  const eightTarget = mode === 'eight' && state.groups[state.turn] && allowed.includes(8);
+  const target = !positioning && (mode === 'nine' || eightTarget) ? allowed[0] : undefined;
+  const badge = $('target-ball');
+  badge.hidden = target === undefined;
+  if (target !== undefined) {
+    badge.textContent = String(target);
+    badge.style.setProperty('--target-color', ballColor(target, true));
   }
   $('target-label').textContent = positioning ? (kitchenOnly() ? 'Sau vạch đề ba' : 'Đặt bi cái') : label;
   viewport.dataset.cue = String(c);
@@ -488,6 +516,8 @@ function sendOnline(type: string, data: Record<string, unknown> = {}) {
 function applyNetworkState(state: RoomState) {
   if (!state.match) return;
   const fresh = !onlineMatch || mode !== state.mode;
+  const placementConfirmed = game.state.placement && !state.match.state.placement &&
+    game.state.turn === state.match.state.turn && state.match.state.turn === online.session?.seat;
   const turnChanged = fresh || game.state.turn !== state.match.state.turn ||
     game.state.placement !== state.match.state.placement || game.state.opening !== state.match.state.opening;
   if (fresh) {
@@ -505,7 +535,7 @@ function applyNetworkState(state: RoomState) {
   if (turnChanged) {
     placementDrag = null; push = false; called = null; onlineAim = undefined;
     lastAimPacket = '';
-    if (fresh || placing()) startTurnView();
+    if (fresh || placing() || placementConfirmed) startTurnView();
     else setAim();
   }
   if (state.message) tell(state.message);
@@ -574,7 +604,10 @@ function renderNetwork(dt: number, now: number) {
     const time = (online.now - replay.started) / replay.interval;
     if (time >= replay.frames.length) {
       networkReplay = null; rolling = false;
-      if (online.state) applyNetworkState(online.state);
+      if (online.state) {
+        applyNetworkState(online.state);
+        if (isHuman() && !placing()) setView(preferredView);
+      }
     } else if (time >= 0) {
       const tick = Math.floor(time);
       const a = replay.frames[tick], b = replay.frames[Math.min(tick + 1, replay.frames.length - 1)];
@@ -777,12 +810,7 @@ function applySettings() {
   scene?.settings(prefs.quality);
   sound.volume = prefs.volume; sound.update();
   $('lobby-name').textContent = prefs.name;
-  const icon = $('lobby-avatar');
-  icon.textContent = prefs.name.trim().charAt(0).toLocaleUpperCase('vi-VN') || '8';
-  if (/^data:image\/(?:png|jpeg|webp);base64,/.test(avatar)) {
-    const image = new Image(); image.src = avatar; image.alt = '';
-    icon.replaceChildren(image);
-  }
+  renderAvatar('lobby-avatar', prefs.name, avatar);
   save(); sync();
 }
 btn('lobby-online').onclick = onlineMenu;

@@ -80,7 +80,7 @@ try {
     await until(() => host.evaluate(`(async () => {
       const names = await caches.keys();
       const prefix = 'man-dat:' + new URL('./', location.href).pathname + ':';
-      return !!navigator.serviceWorker.controller && names.includes(prefix + 'shell-2') &&
+      return !!navigator.serviceWorker.controller && names.includes(prefix + 'shell-3') && !names.includes(prefix + 'shell-2') &&
         !names.includes(prefix + 'shell-1');
     })()`), 'current service worker shell');
   }
@@ -106,6 +106,7 @@ try {
   assert.equal(await guest.evaluate('document.querySelector("#power").getAttribute("aria-disabled")'), 'true');
   await host.click('place-confirm');
   await until(() => host.evaluate('document.querySelector("#power").getAttribute("aria-disabled") === "false"'), 'placement accepted');
+  assert.equal(await host.evaluate('document.querySelector("#camera-label").textContent'), 'Góc ngắm');
   await host.evaluate('document.querySelector("#power").focus({ preventScroll: true })');
   const arrow = { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 };
   for (let i = 0; i < 10; i++) await host.cdp('Input.dispatchKeyEvent', { ...arrow, type: 'keyDown', autoRepeat: i > 0 });

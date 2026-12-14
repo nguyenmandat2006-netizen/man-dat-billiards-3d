@@ -263,8 +263,9 @@ try {
   await screenshot('-kitchen');
   await click('place-confirm');
   await waitStatus('Lượt của bạn');
-  await click('camera');
   assert.equal(await cameraLabel(), 'Góc ngắm');
+  assert.equal(await ev('document.querySelector("#human-avatar").textContent'), 'B');
+  assert.equal(await ev('document.querySelector("#target-ball").hidden'), true);
   assert.equal(await powerLocked(), false);
   await screenshot();
   let desktop = await getSlider();
@@ -396,6 +397,8 @@ try {
   await click('camera');
   assert.equal(await cameraLabel(), 'Toàn bàn');
   await screenshot('-top');
+  await click('camera');
+  assert.equal(await cameraLabel(), 'Góc ngắm');
   await click('pause');
   await click('guide');
   assert.equal(await ev('document.querySelector("#guide").getAttribute("aria-pressed")'), 'false');
@@ -424,7 +427,7 @@ try {
       if (mobile) assert.equal(await ev('document.querySelector("#power").getBoundingClientRect().width'), 0);
       await click('place-confirm');
       assert.equal(await status(), 'Luyện tập', 'placement at ' + [x, z] + ' on ' + (mobile ? 'mobile' : 'desktop'));
-      assert.equal(await cameraLabel(), 'Toàn bàn');
+      assert.equal(await cameraLabel(), 'Góc ngắm');
       if ([0, 4, 8].includes(i)) await screenshot(`-${mobile ? 'touch' : 'mouse'}-${i}`);
     }
     console.log((mobile ? 'Mobile touch' : 'Desktop mouse') + '. Aim view after placing the cue ball by all four rails, all four corners and back at the center.');
@@ -441,6 +444,7 @@ try {
   assert.equal(await ev('document.querySelector("#arena").dataset.mode'), 'nine');
   await click('place-confirm');
   assert.equal(await ev('document.querySelector("#target-label").textContent'), 'Bi mục tiêu · 1');
+  assert.equal(await ev('document.querySelector("#target-ball:not([hidden])").textContent'), '1');
   await rendered();
   await ev('window.forceAiMiss = true; document.querySelector("#power").focus()');
   const arrow = { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 };
@@ -473,7 +477,7 @@ try {
   await screenshot('-ball-in-hand');
   await click('place-confirm');
   await waitStatus('Lượt của bạn');
-  assert.equal(await cameraLabel(), 'Toàn bàn');
+  assert.equal(await cameraLabel(), 'Góc ngắm');
   assert.equal(await powerLocked(), false);
   console.log('Pool placement. Head string, valid drag and retry, opponent foul, occupied/pocket/rail rejection, power unlock only after confirmation.');
   assert.equal(await ev('document.documentElement.scrollWidth <= window.innerWidth'), true);
@@ -511,7 +515,11 @@ try {
       await setting(1280, 720, false);
       await newMatch('eight');
       await click('place-confirm');
-      await save('21-desktop-hud-toan-man-hinh');
+      await quality('high');
+      await save('01-desktop-goc-ngam');
+      while (await cameraLabel() !== 'Toàn bàn') await click('camera');
+      await save('02-desktop-toan-ban');
+      await click('camera');
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     }
     if (!mobileShots) {
@@ -559,7 +567,15 @@ try {
     await newMatch('eight');
     await save('14-mobile-ngang-dat-bi');
     await click('place-confirm');
-    await save('15-mobile-ngang-thi-dau');
+    if (mobileShots) {
+      await quality('medium');
+      await save('03-mobile-ngang-goc-ngam');
+      await quality('low');
+      await save('04-mobile-ngang-muc-thap');
+      await quality('high');
+      await save('05-mobile-ngang-muc-cao');
+      await quality('medium');
+    } else await save('15-mobile-ngang-thi-dau');
     await setting(390, 844, true);
     await save('16-mobile-doc-huong-dan');
     }
