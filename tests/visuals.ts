@@ -67,8 +67,11 @@ if (view === 'cabinet') {
   renderer.render(scene, camera);
   const holder = document.createElement('div');
   holder.style.cssText = 'position:fixed;left:-100px;width:48px;height:48px';
+  const safeFrame = document.createElement('div');
+  safeFrame.style.cssText = 'position:absolute;inset:0';
+  holder.append(safeFrame);
   document.body.append(holder);
-  const game = new Scene(holder);
+  const game = new Scene(holder, false, safeFrame);
   game.settings('low');
   const sample = makeBall(1, 0, 0, table);
   game.reset(table, [sample]);
@@ -115,17 +118,21 @@ if (view === 'cabinet') {
   let checkedFrustums = 0;
   let wholeTable = true;
   const footprint = tableFootprint(table);
-  game.mobileLayout(true);
   game.renderer.render = (_world, eye) => {
     eye.updateMatrixWorld();
     for (const x of [-footprint.x, footprint.x]) for (const z of [-footprint.z, footprint.z]) {
       const point = new T.Vector3(x, .054, z).project(eye);
-      wholeTable &&= Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1;
+      const screenX = (point.x + 1) * holder.clientWidth / 2;
+      const screenY = (1 - point.y) * holder.clientHeight / 2;
+      wholeTable &&= screenX >= safeFrame.offsetLeft && screenX <= safeFrame.offsetLeft + safeFrame.offsetWidth &&
+        screenY >= safeFrame.offsetTop && screenY <= safeFrame.offsetTop + safeFrame.offsetHeight && Math.abs(point.z) <= 1;
     }
     checkedFrustums++;
   };
-  for (const [width, height] of [[568, 218], [738, 280], [290, 718]]) {
+  for (const [width, height, mobile] of [[1366, 768, false], [667, 375, true], [390, 844, true]] as const) {
+    game.mobileLayout(mobile);
     holder.style.width = width + 'px'; holder.style.height = height + 'px';
+    safeFrame.style.inset = '53px 54px 48px 68px';
     for (const view of ['top', 'follow', 'aim'] satisfies View[]) {
       game.render([sample], sample, { angle: 0, power: 0, side: 0, vertical: 0, elevation: 0 },
         view, 1.44, .45, 1 / 60, false, false, 0, null, sample, null);

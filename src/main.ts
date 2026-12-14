@@ -1,10 +1,10 @@
 import './style.css';
+import './match.css';
 import { active, canPlace, carom, fitCue, moving, place, rack, spot, STEP, step, strike, type Ball, type Event, type Mode, type Shot } from './physics.ts';
 import { applyOutcome, automaticCall, cueId, judge, LEVELS, MODES, newTable, opponent, targets, type Call } from './rules.ts';
 import { Scene, type PlacementPreview, type Quality, type View } from './scene.ts';
 import { PullPower } from './power.ts';
 import { Sound } from './sound.ts';
-import { ballColor } from './ball-colors.ts';
 import type { Plan } from './ai.ts';
 import { Online, type OnlinePacket, type RoomState } from './online.ts';
 import type { Replay } from '../server/match.ts';
@@ -60,7 +60,8 @@ let scene: Scene | undefined;
 let mode = prefs.mode;
 let level = prefs.level;
 let view: View = 'aim';
-let mobileView: View = 'top';
+let preferredView: View = 'top';
+let viewSelected = false;
 let suspended = false;
 let manualPause = false;
 let called: Call = null;
@@ -147,15 +148,19 @@ function setAim() {
 
 function setView(v: View) {
   view = v;
-  const label = { aim: 'Góc ngắm', top: 'Toàn bàn', follow: gaming() ? 'Góc chéo' : 'Theo bi' }[v];
+  const label = { aim: 'Góc ngắm', top: 'Toàn bàn', follow: 'Theo bi' }[v];
   $('camera-label').textContent = label;
   btn('camera').setAttribute('aria-label', label + ' · Đổi góc nhìn');
+}
+
+function followShot() {
+  if (view !== 'top' || (!gaming() && !viewSelected)) setView('follow');
 }
 
 function gamingLayout() {
   const wasGaming = gaming();
   document.documentElement.classList.toggle('mobile-game', mobileMedia.matches && !lobbyActive);
-  if (wasGaming !== gaming()) setView(placing() ? 'top' : gaming() ? mobileView : 'aim');
+  if (wasGaming !== gaming()) scene?.snapView();
   scene?.mobileLayout(gaming());
 }
 mobileMedia.addEventListener('change', gamingLayout);
@@ -163,6 +168,9 @@ mobileMedia.addEventListener('change', gamingLayout);
 function showLobby(show: boolean) {
   lobbyActive = show;
   document.body.classList.toggle('at-lobby', show);
+  document.documentElement.classList.toggle('in-match', !show);
+  $('lobby').hidden = !show;
+  $('arena').hidden = show;
   btn('lobby-resume').hidden = !hasMatch;
   gamingLayout();
   if (!show) scene?.snapView();
@@ -170,7 +178,7 @@ function showLobby(show: boolean) {
 
 function startTurnView() {
   setAim();
-  setView(placing() ? 'top' : gaming() ? mobileView : 'aim');
+  setView(placing() ? 'top' : preferredView);
   if (placing()) scene?.snapView();
 }
 
@@ -192,15 +200,13 @@ function sync() {
   const winner = state.winner;
   const busy = isBusy();
   const positioning = placing() && !state.breakChoice;
-  $('arena').classList.toggle('placing', positioning);
-  $('mode-title').textContent = MODES[mode].full;
-  $('match-kind').textContent = onlineMatch ? 'THI ĐẤU ONLINE · ' + online.state?.code : practice ? 'LUYỆN TẬP TỰ DO' : 'THI ĐẤU VỚI AI';
+  $('arena').classList.toggle('placing', Boolean(state.placement || practicePlacement) && !state.breakChoice && !busy);
+  $('arena').dataset.mode = mode;
+  $('arena').dataset.online = String(onlineMatch);
   $('human-name').textContent = onlineMatch ? online.state?.players[0]?.name ?? 'Người chơi 1' : prefs.name;
-  $('ai-name').textContent = onlineMatch ? online.state?.players[1]?.name ?? 'Người chơi 2' : 'Đối thủ AI';
-  $('human-sub').textContent = carom(mode) ? 'Bi chủ trắng' : 'Người chơi';
+  $('ai-name').textContent = onlineMatch ? online.state?.players[1]?.name ?? 'Người chơi 2' : 'AI';
   const series = !onlineMatch && !practice && !carom(mode) && matchGoal > 1;
   $('human-score').textContent = String(practice ? practicePoints : series ? rackWins[0] : state.scores[0]);
-  $('ai-sub').textContent = (onlineMatch ? 'Người chơi 2' : LEVELS[level]) + (carom(mode) ? ' · Bi vàng' : '');
   $('ai-score').textContent = String(series ? rackWins[1] : state.scores[1]);
   $('rival-card').hidden = practice; ($('rival-card').previousElementSibling as HTMLElement).hidden = practice;
   $('human-card').classList.toggle('current', onlineMatch ? state.turn === 0 : human);
@@ -213,12 +219,12 @@ function sync() {
     state.breakChoice ? 'Chọn cách tiếp tục' :
     state.placement || practicePlacement ? 'Chọn vị trí bi chủ' : practice ? 'Luyện tập' : 'Lượt của bạn';
   if ($('turn-text').textContent !== note) $('turn-text').textContent = note;
-  slider.setAttribute('aria-disabled', String(!ready()));
-  btn('spin').disabled = !ready();
+  const canShoot = ready();
+  $('arena').classList.toggle('controls-locked', !canShoot);
+  slider.setAttribute('aria-disabled', String(!canShoot));
+  btn('spin').disabled = !canShoot;
   btn('camera').disabled = positioning;
-  $('aim-hint').hidden = positioning;
   viewport.classList.toggle('placing', positioning);
-  btn('guide').setAttribute('aria-pressed', String(prefs.guide));
   const allowed = targets(state, game.balls);
   btn('call').hidden = !(human && !busy && !positioning && winner === null && mode === 'eight' && !state.opening && !practice);
   btn('call').textContent = called === 'safety' ? 'Đánh an toàn' : called ? 'Bi ' + called.ball + ' · ' + names[called.pocket].toLowerCase() :
@@ -227,39 +233,15 @@ function sync() {
   btn('push').setAttribute('aria-pressed', String(push));
   btn('push-return').hidden = !(human && !busy && state.pushReturn && !practice);
   btn('place-confirm').hidden = !positioning || busy;
-  btn('practice-reset').hidden = !practice || busy;
-  btn('practice-reset').textContent = practicePlacement ? 'Xếp lại bi' : 'Tập tự do';
   let label = 'Bàn mở';
-  let targetNote = state.opening ? 'Phá bi để bắt đầu ván' : 'Chọn nhóm bằng cú vào bi hợp lệ';
   if (mode === 'nine') {
-    label = allowed.length ? 'Bi mục tiêu · ' + allowed[0] : 'Bida 9 bi';
-    targetNote = state.fouls[state.turn] === 2 ? 'Cảnh báo · Đã phạm 2 lỗi liên tiếp' : 'Chạm bi có số nhỏ nhất trước';
-  } else if (carom(mode)) {
-    label = mode === 'libre' ? 'Chạm cả hai bi' : 'Đủ 3 băng';
-    targetNote = state.opening ? 'Chạm bi đỏ trước ở cú khai cuộc' :
-      mode === 'libre' ? 'Bi chủ chạm hai bi mục tiêu để ghi điểm' : 'Đủ 3 băng trước bi mục tiêu thứ hai';
-  } else if (state.groups[state.turn]) {
+    label = allowed.length ? 'Bi mục tiêu · ' + allowed[0] : 'Bàn mở';
+    if (state.fouls[state.turn] === 2) label += ' · 2 lỗi';
+  } else if (carom(mode)) label = mode === 'libre' ? 'Chạm cả hai bi' : 'Đủ 3 băng';
+  else if (state.groups[state.turn]) {
     label = allowed.includes(8) ? 'Bi mục tiêu · 8' : state.groups[state.turn] === 'solids' ? 'Bi trơn' : 'Bi sọc';
-    targetNote = allowed.includes(8) ? 'Gọi đúng lỗ trước khi đánh' : 'Đưa hết bi trong nhóm xuống lỗ';
   }
-  $('target-label').textContent = label; $('target-note').textContent = targetNote;
-  if (positioning) {
-    $('target-label').textContent = kitchenOnly() ? 'Vùng sau vạch đề ba' : 'Đặt bi cái';
-    $('target-note').textContent = 'Kéo thả bi cái rồi xác nhận vị trí';
-  }
-  $('mobile-target').textContent = $('target-label').textContent;
-  const list = $('target-balls'); list.replaceChildren();
-  const ids = mode === 'eight' && state.opening ? [1, 2, 3, 4, 5, 6, 7, 8] : allowed.slice(0, 8);
-  for (const id of ids) {
-    const chip = document.createElement('span');
-    chip.className = 'ball-chip';
-    chip.style.setProperty('--ball-color', ballColor(id, !carom(mode)));
-    chip.classList.toggle('striped', !carom(mode) && id >= 9);
-    const number = chip.appendChild(document.createElement('span'));
-    if (!carom(mode)) number.textContent = String(id); else number.hidden = true;
-    chip.setAttribute('aria-label', carom(mode) ? ['Bi trắng', 'Bi đỏ', 'Bi vàng'][id] : 'Bi số ' + id);
-    list.append(chip);
-  }
+  $('target-label').textContent = positioning ? (kitchenOnly() ? 'Sau vạch đề ba' : 'Đặt bi cái') : label;
   viewport.dataset.cue = String(c);
   placementStatus();
 }
@@ -435,7 +417,7 @@ function frame(now: number) {
         sound.play(contact.miscue ? 'miscue' : 'cue', contact.strength, scene.pan(b.x, b.z));
         shotAnimation = null;
         rolling = true;
-        if (view !== 'top') setView('follow');
+        followShot();
         sync();
       }
     }
@@ -547,7 +529,7 @@ function networkUpdate(packet?: OnlinePacket) {
     rolling = true;
     if (online.now - packet.replay.started < 300) {
       sound.play(packet.cueHit.miscue ? 'miscue' : 'cue', packet.cueHit.strength, scene?.pan(cue().x, cue().z) ?? 0);
-      if (isHuman() && view !== 'top') setView('follow');
+      if (isHuman()) followShot();
     }
     called = null; push = false;
     sync();
@@ -742,27 +724,35 @@ function startMenu(selected = mode, trainingOnly = false) {
   btn('training').onclick = () => choose(true);
   btn('online-menu').onclick = onlineMenu;
 }
-btn('nav-play').onclick = () => startMenu();
-btn('nav-online').onclick = onlineMenu;
-btn('new-match').onclick = () => startMenu();
-btn('home').onclick = () => { if (onlineMatch) leaveOnline(); else showLobby(true); };
 btn('pause').onclick = () => {
   manualPause = !onlineMatch;
   show(onlineMatch ? 'Menu trận online' : 'Tạm dừng', '<div class="dialog-actions"><button type="button" class="button primary" id="resume">Tiếp tục</button>' +
     '<button type="button" class="button" id="pause-settings">Cài đặt</button>' +
+    '<button type="button" class="button" id="guide" aria-pressed="' + prefs.guide + '">Đường ngắm</button>' +
+    (practice && !isBusy() ? '<button type="button" class="button" id="practice-reset">Bàn luyện tập</button>' : '') +
+    (!onlineMatch ? '<button type="button" class="button" id="new-match">Ván mới</button>' : '') +
+    (!mobileMedia.matches && document.fullscreenEnabled ? '<button type="button" class="button" id="fullscreen">Toàn màn hình</button>' : '') +
     (onlineMatch ? '<button type="button" class="button" id="pause-online">Phòng online</button>' :
       '<button type="button" class="button" id="pause-new">' + (moreRacks() ? 'Ván tiếp theo' : 'Chơi lại') + '</button>') +
     '<button type="button" class="button" id="pause-home">Về sảnh chính</button></div>');
   btn('resume').onclick = () => dialog.close();
-  btn('pause-settings').onclick = () => btn('settings').click();
+  btn('pause-settings').onclick = showSettings;
+  btn('guide').onclick = () => {
+    prefs.guide = !prefs.guide;
+    btn('guide').setAttribute('aria-pressed', String(prefs.guide));
+    save();
+  };
+  if (btn('practice-reset')) btn('practice-reset').onclick = practiceMenu;
+  if (btn('new-match')) btn('new-match').onclick = () => startMenu();
+  if (btn('fullscreen')) btn('fullscreen').onclick = () => {
+    const change = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    void change.catch(() => {});
+  };
   btn('pause-home').onclick = () => { if (onlineMatch) leaveOnline(); else { dialog.close(); showLobby(true); } };
   if (onlineMatch) btn('pause-online').onclick = onlineMenu;
   else btn('pause-new').onclick = () => { dialog.close(); newMatch(mode, level, practice, matchGoal, moreRacks()); };
 };
-btn('mobile-pause').onclick = () => btn('pause').click();
-btn('mobile-settings').onclick = () => btn('settings').click();
-
-btn('nav-history').onclick = () => {
+function historyMenu() {
   show('Thành tích', `<p>${history.length} ván · ${history.filter(h => h.won).length} thắng · ${history.filter(h => !h.won).length} thua</p>
   <h3>Lịch sử thi đấu</h3><ul id="history-list" class="history"></ul>`);
   const list = $('history-list');
@@ -774,9 +764,9 @@ btn('nav-history').onclick = () => {
     date.textContent = new Date(match.time).toLocaleDateString('vi-VN');
     list.append(li);
   }
-};
+}
 
-btn('nav-help').onclick = () => show('Hướng dẫn chơi', `<p><strong>Ngắm.</strong> Kéo ngang trên bàn để xoay hướng. Chụm hai ngón hoặc cuộn chuột để chỉnh khoảng cách. Chọn Góc ngắm để đổi camera.</p>
+const helpMenu = () => show('Hướng dẫn chơi', `<p><strong>Ngắm.</strong> Kéo ngang trên bàn để xoay hướng. Chụm hai ngón hoặc cuộn chuột để chỉnh khoảng cách. Chọn Góc ngắm để đổi camera.</p>
   <p><strong>Đánh.</strong> Kéo thanh lực bên phải xuống rồi thả. Kéo về 0% để hủy. Dùng Ép phê để chọn điểm chạm và góc nâng cơ.</p>
   <p><strong>Bida 8 bi.</strong> Phá bi mở bàn, sau đó chia nhóm trơn hoặc sọc. Bàn nhận diện đường thẳng rõ ràng. Dùng Gọi lỗ cho cú băng, cú kết hợp hoặc khi đánh bi 8. Dùng Đánh an toàn để chủ động nhường lượt.</p>
   <p><strong>Bida 9 bi.</strong> Chạm bi thấp số nhất trước. Đưa bi 9 vào lỗ hợp lệ để thắng. Sau cú phá hợp lệ có thể chọn push-out.</p>
@@ -798,9 +788,9 @@ function applySettings() {
 btn('lobby-online').onclick = onlineMenu;
 btn('lobby-practice').onclick = () => startMenu(mode, true);
 btn('lobby-resume').onclick = () => { showLobby(false); sync(); };
-btn('lobby-settings').onclick = () => btn('settings').click();
-btn('lobby-history').onclick = () => btn('nav-history').click();
-btn('lobby-help').onclick = () => btn('nav-help').click();
+btn('lobby-settings').onclick = showSettings;
+btn('lobby-history').onclick = historyMenu;
+btn('lobby-help').onclick = helpMenu;
 for (const entry of Object.keys(MODES) as Mode[]) btn('lobby-' + entry).onclick = () => startMenu(entry);
 btn('lobby-shop').onclick = () => {
   const categories = Object.keys(catalog) as (keyof Appearance)[];
@@ -828,7 +818,7 @@ btn('lobby-shop').onclick = () => {
     else newMatch(mode, level, true);
   };
 };
-btn('settings').onclick = () => {
+function showSettings() {
   show('Cài đặt', `<div class="form-grid">
     <label>Tên người chơi<input id="name-input" maxlength="23" autocomplete="nickname"></label>
     <label>Ảnh đại diện<input id="avatar-input" type="file" accept="image/png,image/jpeg,image/webp"></label>
@@ -884,20 +874,13 @@ btn('settings').onclick = () => {
       touchSensitivity: input('touch-sensitivity')?.valueAsNumber ?? prefs.touchSensitivity };
     applySettings(); dialog.close();
   };
-};
-btn('fullscreen').onclick = () => {
-  if (gaming()) return;
-  if (document.fullscreenElement && document.exitFullscreen) void document.exitFullscreen().catch(() => {});
-  else if (document.documentElement.requestFullscreen) void document.documentElement.requestFullscreen().catch(() => tell('Trình duyệt không mở được toàn màn hình'));
-  else tell('Trình duyệt không hỗ trợ toàn màn hình');
-};
+}
+
 btn('camera').onclick = () => {
-  if (gaming()) {
-    mobileView = view === 'top' ? 'follow' : view === 'follow' ? 'aim' : 'top';
-    setView(mobileView);
-  } else setView(view === 'aim' ? 'top' : view === 'top' ? 'follow' : 'aim');
+  viewSelected = true;
+  preferredView = view === 'top' ? 'aim' : view === 'aim' ? 'follow' : 'top';
+  setView(preferredView);
 };
-btn('guide').onclick = () => { prefs.guide = !prefs.guide; save(); sync(); };
 
 function updateSpin(marker = $('spin-mark')) {
   marker.style.left = 50 + aim.side * 35 + '%';
@@ -960,12 +943,12 @@ btn('place-confirm').onclick = () => {
   practicePlacement = false; game.state.placement = null; tell('');
   startTurnView(); sync();
 };
-btn('practice-reset').onclick = () => {
+function practiceMenu() {
   if (practicePlacement) { newMatch(mode, level, true); return; }
   show('Luyện tập tự do', '<div class="dialog-actions"><button type="button" class="button" id="reposition">Đặt lại bi chủ</button><button type="button" class="button primary" id="reset-rack">Xếp lại bi</button></div>');
   btn('reposition').onclick = () => { dialog.close(); practicePlacement = true; startTurnView(); sync(); };
   btn('reset-rack').onclick = () => { dialog.close(); newMatch(mode, level, true); };
-};
+}
 
 slider.addEventListener('pointerdown', e => {
   if (!ready() || e.button !== 0 || power.dragging) return;
@@ -1099,7 +1082,7 @@ document.addEventListener('pointerdown', () => sound.start(), { once: true });
 function ensureScene() {
   if (scene) return;
   try {
-    scene = new Scene(viewport, mobileMedia.matches);
+    scene = new Scene(viewport, mobileMedia.matches, $('table-frame'));
     $('error-screen')?.remove();
     gamingLayout();
     scene.settings(prefs.quality);
@@ -1118,7 +1101,7 @@ applySettings();
 requestAnimationFrame(frame);
 const invitation = new URL(location.href).searchParams.get('room');
 if (import.meta.env.PROD && 'serviceWorker' in navigator)
-  void navigator.serviceWorker.register(new URL('./sw.js', location.href)).catch(() => {});
+  void navigator.serviceWorker.register(new URL('./sw.js', location.href), { updateViaCache: 'none' }).catch(() => {});
 if (online.session && (!invitation || invitation === online.session.code)) {
   try { online.start(online.session); } catch (error) { tell((error as Error).message); }
 } else if (invitation && /^\d{6}$/.test(invitation)) onlineMenu();

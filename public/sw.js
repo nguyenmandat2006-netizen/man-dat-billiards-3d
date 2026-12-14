@@ -1,6 +1,6 @@
 const scope = new URL(self.registration.scope);
 const prefix = 'man-dat:' + scope.pathname + ':';
-const version = prefix + 'shell-1';
+const version = prefix + 'shell-2';
 const shell = new URL('index.html', scope).href;
 
 self.addEventListener('install', event => {
@@ -37,7 +37,7 @@ self.addEventListener('fetch', event => {
       if (cached) return cached;
     }
     try {
-      const response = await fetch(request);
+      const response = await fetch(request, asset ? undefined : { cache: 'reload' });
       if (response.ok) {
         await cache.put(asset ? request : shell, response.clone());
       }

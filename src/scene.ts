@@ -154,6 +154,10 @@ export class Scene {
   private wallFinish?: T.MeshStandardMaterial;
   private capX = 0;
   private capZ = 0;
+  private frameX = 0;
+  private frameY = 0;
+  private frameW = 0;
+  private frameH = 0;
   private t!: Table;
   private snap = true;
   private dirty = true;
@@ -161,7 +165,7 @@ export class Scene {
   private readonly drawnTarget = new T.Vector3();
   private drawnCue = '';
 
-  constructor(private holder: HTMLElement, mobileDevice = false) {
+  constructor(private holder: HTMLElement, mobileDevice = false, private safeFrame?: HTMLElement) {
     this.renderer = new T.WebGLRenderer({
       antialias: !mobileDevice, alpha: false, powerPreference: mobileDevice ? 'default' : 'high-performance',
     });
@@ -517,13 +521,27 @@ export class Scene {
     const cap = this.quality === 'low' ? .92 : this.quality === 'medium' ? 1.30 : 1.75;
     const ratio = Math.min(devicePixelRatio, cap, this.mobile ? 1.24 : Infinity) * this.dynamic;
     const resized = w !== this.w || h !== this.h;
+    const frameW = this.safeFrame?.offsetWidth || w;
+    const frameH = this.safeFrame?.offsetHeight || h;
+    const frameX = this.safeFrame?.offsetLeft ?? 0, frameY = this.safeFrame?.offsetTop ?? 0;
+    const reframed = resized || frameW !== this.frameW || frameH !== this.frameH ||
+      frameX !== this.frameX || frameY !== this.frameY;
     if (resized || Math.abs(ratio - this.ratio) > .04) {
       redraw = true;
       this.w = w; this.h = h; this.ratio = ratio;
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h, false);
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+    }
+    if (reframed) {
+      redraw = true;
+      this.frameW = frameW; this.frameH = frameH; this.frameX = frameX; this.frameY = frameY;
+      if (this.safeFrame) {
+        // Shift the projection centre, while rendering into the entire canvas.
+        this.camera.setViewOffset(w, h, (w - frameW) / 2 - frameX, (h - frameH) / 2 - frameY, w, h);
+      } else {
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+      }
     }
     const roomLimit = Math.min(
       x ? (3.12 + Math.sign(x) * cue.x) / Math.abs(x) : Infinity,
@@ -536,22 +554,24 @@ export class Scene {
     const along = T.MathUtils.lerp(.84, focus, railView);
     const at = new T.Vector3(cue.x + x * along, .054, cue.z + z * along);
     const verticalFov = Math.tan(this.camera.fov * PI / 360);
-    const portrait = this.mobile && w < h;
-    const mobileZoom = 1 + Math.max(0, distance - 1.44) * .23;
-    if (this.mobile && view === 'aim') {
+    const framed = this.mobile || Boolean(this.safeFrame);
+    const portrait = framed && w < h;
+    const frameZoom = 1 + Math.max(0, distance - 1.44) * .23;
+    const safeHorizontal = verticalFov * frameW / h, safeVertical = verticalFov * frameH / h;
+    if (framed && view === 'aim') {
       const close = aimPoint(cue, x, z, -Math.min(.78, roomLimit));
       dest.set(close.x, 2.28 + height * .22, close.z);
     }
     if (view === 'top') {
-      const fit = this.mobile
-        ? .06 + mobileZoom * Math.max((portrait ? this.capZ : this.capX) / this.camera.aspect, portrait ? this.capX : this.capZ) / verticalFov
+      const fit = framed
+        ? .06 + frameZoom * Math.max((portrait ? this.capZ : this.capX) / safeHorizontal, (portrait ? this.capX : this.capZ) / safeVertical)
         : Math.max((t.x + .28) / this.camera.aspect, t.z + .25) / verticalFov * (.70 + .21 * distance);
       dest.set(0, fit, .0001);
       at.set(0, 0, 0);
     } else if (view === 'follow') {
       const focus = follow ?? cue;
       const scale = .54 + .32 * distance;
-      if (this.mobile) {
+      if (framed) {
         at.set(focus.x * .13, .03, focus.z * .13);
         dest.copy(at).add(new T.Vector3(-.58, 2.6, .88));
       } else {
@@ -559,7 +579,7 @@ export class Scene {
         at.set(focus.x * .70, .02, focus.z * .75);
       }
     }
-    const f = this.snap || (this.mobile && resized) ? 1 : 1 - Math.exp(-dt * 9);
+    const f = this.snap || (framed && reframed) ? 1 : 1 - Math.exp(-dt * 9);
     this.snap = false;
     this.camera.position.lerp(dest, f);
     this.cameraLook.lerp(at, f);
@@ -575,7 +595,7 @@ export class Scene {
     const lookingDown = (this.camera.position.y - this.cameraLook.y) /
       Math.max(.001, this.camera.position.distanceTo(this.cameraLook));
     const tilt = view === 'aim' ? 0 : Math.max(0, (lookingDown - .90) * 10);
-    if (this.mobile) {
+    if (framed) {
       if (view === 'aim') this.camera.up.copy(UP);
       else this.camera.up.set(portrait ? 1 : 0, 0, portrait ? 0 : -1);
       // Fit every corner at rail height in the live frustum, even during camera transitions.
@@ -588,7 +608,7 @@ export class Scene {
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, .06]) {
           p.set(sx * this.capX, y, sz * this.capZ).sub(this.camera.position);
           extra = Math.max(extra, p.dot(back) + Math.max(
-            Math.abs(p.dot(right)) / (verticalFov * this.camera.aspect), Math.abs(p.dot(up)) / verticalFov) * mobileZoom);
+            Math.abs(p.dot(right)) / safeHorizontal, Math.abs(p.dot(up)) / safeVertical) * frameZoom);
         }
         this.camera.position.addScaledVector(back, extra);
       }

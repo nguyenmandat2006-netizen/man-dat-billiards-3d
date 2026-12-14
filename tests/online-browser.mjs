@@ -60,7 +60,7 @@ async function open(mobile = false) {
   await cdp('Emulation.setDeviceMetricsOverride', { width: mobile ? 900 : 1050, height: mobile ? 450 : 720, deviceScaleFactor: 1, mobile });
   if (mobile) await cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
   await cdp('Page.navigate', { url: site });
-  const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+  const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
   try { await until(() => evaluate('!!document.querySelector("#lobby-online")?.onclick'), 'game lobby rendered'); }
   catch (error) {
     throw Error(JSON.stringify({ message: error.message, errors,
@@ -76,6 +76,14 @@ async function open(mobile = false) {
 
 try {
   const host = await open(), guest = await open(true);
+  if (site.startsWith('https:')) {
+    await until(() => host.evaluate(`(async () => {
+      const names = await caches.keys();
+      const prefix = 'man-dat:' + new URL('./', location.href).pathname + ':';
+      return !!navigator.serviceWorker.controller && names.includes(prefix + 'shell-2') &&
+        !names.includes(prefix + 'shell-1');
+    })()`), 'current service worker shell');
+  }
   await host.click('lobby-online');
   await host.value('online-name', 'Host browser');
   await host.evaluate('document.querySelector("#online-entry").requestSubmit()');
@@ -91,6 +99,10 @@ try {
   await until(() => host.evaluate('!document.querySelector("#online-start").disabled'), 'both ready');
   await host.click('online-start');
   await until(() => host.evaluate('!document.querySelector("#dialog").open && !document.querySelector("#place-confirm").hidden'), 'host places cue ball');
+  await until(() => guest.evaluate(`(() => {
+    const canvas = document.querySelector('canvas')?.getBoundingClientRect();
+    return document.querySelector('#lobby').hidden && canvas?.width === innerWidth && canvas?.height === innerHeight;
+  })()`), 'guest entered the full-screen match');
   assert.equal(await guest.evaluate('document.querySelector("#power").getAttribute("aria-disabled")'), 'true');
   await host.click('place-confirm');
   await until(() => host.evaluate('document.querySelector("#power").getAttribute("aria-disabled") === "false"'), 'placement accepted');
@@ -108,7 +120,7 @@ try {
     throw Error(error.message + ' ' + JSON.stringify([host.traffic, guest.traffic]));
   }
   await guest.cdp('Page.reload');
-  await until(() => guest.evaluate('document.querySelector("#match-kind").textContent.includes("ONLINE")'), 'guest restored on reload');
+  await until(() => guest.evaluate('document.querySelector("#arena").dataset.online === "true" && !document.querySelector("#arena").hidden'), 'guest restored on reload');
   assert.deepEqual(host.errors, []);
   assert.deepEqual(guest.errors, []);
   console.log('Two isolated Edge browser processes passed: desktop room creation, landscape phone join, start, cue placement, shot replay and reload.');

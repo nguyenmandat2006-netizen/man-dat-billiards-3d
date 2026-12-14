@@ -47,89 +47,38 @@
       <button type="button" id="lobby-help">Hướng dẫn</button>
     </nav>
   </section>
-  <header class="site-head">
-    <button type="button" class="brand" id="home" aria-label="Mẫn Đạt, màn hình thi đấu">
-      <span class="brand-mark"><span>8</span></span>
-      <span><strong>MẪN ĐẠT</strong><small>BILLIARDS 3D</small></span>
-    </button>
-    <nav aria-label="Menu chính" class="nav">
-      <button type="button" class="nav-live" id="nav-play" aria-current="page">Thi đấu</button>
-      <button type="button" id="nav-online">Chơi online</button>
-      <button type="button" id="nav-history">Thành tích</button>
-      <button type="button" id="nav-help">Hướng dẫn</button>
-    </nav>
-    <div class="head-tools">
-      <button type="button" class="icon-button" id="fullscreen" aria-label="Toàn màn hình" title="Toàn màn hình"><span class="fullscreen-icon"></span></button>
-      <button type="button" class="icon-button" id="settings" aria-label="Cài đặt" title="Cài đặt">⚙</button>
-    </div>
-  </header>
-  <main>
-    <section class="titlebar" aria-label="Ván hiện tại">
-      <div>
-        <div class="context"><span class="live-dot"></span><span id="match-kind">THI ĐẤU VỚI AI</span></div>
-        <h1 id="mode-title">Bida lỗ 8 bi</h1>
-      </div>
-      <div class="match-actions">
-        <button type="button" class="button" id="pause"><span class="pause-icon"></span><span>Tạm dừng</span></button>
-        <button type="button" class="button primary" id="new-match"><span aria-hidden="true">＋</span> Ván mới</button>
-      </div>
-    </section>
-    <section class="arena" id="arena" aria-label="Khu vực chơi bida">
-      <div class="viewport" id="viewport"></div>
-      <div class="arena-shade"></div>
-      <div class="mobile-match-tools">
-        <button type="button" class="icon-button" id="mobile-pause" aria-label="Tạm dừng và menu trận"><span class="pause-icon"></span></button>
-        <button type="button" class="icon-button" id="mobile-settings" aria-label="Cài đặt">⚙</button>
-      </div>
-      <div class="scoreboard" id="scoreboard">
-        <div id="human-card" class="player current">
-          <span class="player-mark human-mark"><i></i></span>
-          <div><strong id="human-name">Bạn</strong><small id="human-sub">Người chơi</small></div>
-          <span id="human-score" class="score">0</span>
-        </div>
+  <main id="arena" class="match-screen" aria-label="Bàn thi đấu" hidden>
+    <div class="viewport" id="viewport"></div>
+    <div class="table-frame" id="table-frame" aria-hidden="true"></div>
+    <div class="match-hud">
+      <button type="button" class="icon-button hud-pause" id="pause" aria-label="Menu trận đấu" title="Menu trận đấu"><span class="pause-icon" aria-hidden="true"></span></button>
+      <div class="scoreboard" id="scoreboard" aria-label="Bảng điểm">
+        <div id="human-card" class="player current"><strong id="human-name">Bạn</strong><span id="human-score" class="score">0</span></div>
         <span class="score-divider">:</span>
-        <div id="rival-card" class="player rival">
-          <span id="ai-score" class="score">0</span>
-          <div><strong id="ai-name">Đối thủ AI</strong><small id="ai-sub">Trung bình</small></div>
-          <span class="player-mark ai-mark"><i></i></span>
-        </div>
+        <div id="rival-card" class="player rival"><span id="ai-score" class="score">0</span><strong id="ai-name">AI</strong></div>
       </div>
-      <div class="mobile-target" id="mobile-target"></div>
-      <div class="arena-bottom">
-        <div class="view-tools">
-          <button type="button" id="camera" class="button glass" title="Đổi góc nhìn"><span class="camera-icon" aria-hidden="true"></span><span id="camera-label">Góc ngắm</span></button>
-          <button type="button" id="guide" class="button glass" title="Đường ngắm" aria-label="Đường ngắm" aria-pressed="true"><span class="reticle" aria-hidden="true"></span></button>
+      <button type="button" id="camera" class="icon-button hud-camera" title="Đổi góc nhìn"><span class="camera-icon" aria-hidden="true"></span><span id="camera-label" class="screen-reader">Toàn bàn</span></button>
+      <button type="button" id="spin" aria-label="Chỉnh ép phê" class="spin-ball" title="Chỉnh ép phê"><span id="spin-mark"></span></button>
+      <div class="power-control" id="power-control">
+        <span class="power-label" aria-hidden="true">LỰC</span>
+        <div class="power-slider" id="power" role="slider" tabindex="0" aria-label="Lực đánh. Giữ phím mũi tên xuống rồi thả để đánh." aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="power-track"><div id="power-fill"></div><div id="power-grip"></div></div>
         </div>
+        <output id="power-value" for="power">0<span>%</span></output>
+      </div>
+      <div class="match-status">
         <div class="turn-note" role="status" aria-live="polite"><span id="turn-dot" class="live-dot"></span><span id="turn-text">Lượt của bạn</span></div>
-        <div class="rotate-guide"><span aria-hidden="true">↻</span> Xoay ngang để chơi dễ hơn</div>
+        <span id="target-label"></span>
+        <div class="table-message" id="table-message" role="status" hidden></div>
       </div>
-      <div class="table-controls">
-        <div class="spin-control">
-          <button type="button" id="spin" aria-label="Chỉnh ép phê" class="spin-ball" title="Chỉnh ép phê"><span id="spin-mark"></span></button>
-          <span>Ép phê</span>
-        </div>
-        <div class="power-control" id="power-control">
-          <span class="power-label">LỰC ĐÁNH</span>
-          <div class="power-slider" id="power" role="slider" tabindex="0" aria-label="Lực đánh. Giữ phím mũi tên xuống rồi thả để đánh." aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <div class="power-track"><div id="power-fill"></div><div id="power-grip" class="power-grip"><span></span></div></div>
-            <div class="power-ticks"><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div>
-          </div>
-          <output id="power-value" for="power">0<span>%</span></output>
-        </div>
-      </div>
-      <div class="table-message" id="table-message" role="status" hidden></div>
       <div class="extra-actions">
         <button type="button" class="button glass" id="push" hidden>Push-out</button>
         <button type="button" class="button glass" id="push-return" hidden>Trả lượt</button>
-        <button type="button" class="button glass" id="call" hidden>Gọi lỗ bi 8</button>
+        <button type="button" class="button glass" id="call" hidden>Gọi lỗ</button>
         <button type="button" class="button primary" id="place-confirm" hidden>Xác nhận vị trí</button>
-        <button type="button" class="button glass" id="practice-reset" hidden>Xếp lại bi</button>
       </div>
-    </section>
-    <section class="rackbar" aria-label="Bi mục tiêu và điều khiển">
-      <div class="rack-status"><div><strong id="target-label">Bàn mở</strong><small id="target-note">Phá bi để bắt đầu ván</small></div><div id="target-balls" class="target-balls"></div></div>
-      <div class="hint" id="aim-hint"><span class="hint-icon" aria-hidden="true">↔</span><span>Kéo ngang để ngắm</span><span class="separator"></span><span class="hint-icon" aria-hidden="true">↓</span><span>Kéo thanh lực rồi thả để đánh</span></div>
-    </section>
+      <div class="rotate-guide">↻ Xoay ngang để chơi dễ hơn</div>
+    </div>
   </main>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-head"><h2 id="dialog-title"></h2><button type="button" class="icon-button" id="dialog-close" aria-label="Đóng">×</button></div>

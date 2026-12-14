@@ -104,26 +104,23 @@ try {
   const click = id => ev('document.getElementById(' + JSON.stringify(id) + ').click()');
   const powerLocked = () => ev('document.querySelector("#power").getAttribute("aria-disabled") === "true"');
   const cameraLabel = () => ev('document.querySelector("#camera-label").textContent');
+  const openSettings = async () => { await click('pause'); await click('pause-settings'); };
   const rendered = () => cdp('Runtime.evaluate', {
     expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
     awaitPromise: true, returnByValue: true,
   });
   const tablePoint = (x, z, isCarom = false) => ev(`(() => {
     const r = document.querySelector('canvas').getBoundingClientRect();
+    const safe = document.querySelector('#table-frame').getBoundingClientRect();
     const fov = Math.tan(42 * Math.PI / 360);
-    if (document.documentElement.classList.contains('mobile-game')) {
-      const portrait = r.width < r.height;
-      const w = ${isCarom ? '1.595' : '1.467'}, h = ${isCarom ? '.885' : '.824'};
-      const fit = Math.max((portrait ? h : w) / (r.width / r.height), portrait ? w : h);
-      const scale = r.height / (2 * (fit + (.06 - ${isCarom ? '.03075' : '.028575'}) * fov));
-      return { x: r.left + r.width / 2 + (portrait ? (${z}) : (${x})) * scale,
-        y: r.top + r.height / 2 + (portrait ? -(${x}) : (${z})) * scale, id: 2 };
-    }
+    const portrait = r.width < r.height;
+    const w = ${isCarom ? '1.595' : '1.467'}, h = ${isCarom ? '.885' : '.824'};
     const distance = JSON.parse(localStorage.getItem('md-options-v1'))?.distance ?? 1.44;
-    const halfHeight = Math.max(${isCarom ? '1.70' : '1.55'} / (r.width / r.height), ${isCarom ? '.96' : '.885'}) * (.70 + .21 * distance);
-    const ballPlane = halfHeight - Math.tan(42 * Math.PI / 360) * ${isCarom ? '.03075' : '.028575'};
-    const scale = r.height / (2 * ballPlane);
-    return { x: r.left + r.width / 2 + (${x}) * scale, y: r.top + r.height / 2 + (${z}) * scale, id: 2 };
+    const zoom = 1 + Math.max(0, distance - 1.44) * .23;
+    const fit = zoom * Math.max((portrait ? h : w) * r.height / safe.width, (portrait ? w : h) * r.height / safe.height);
+    const scale = r.height / (2 * (fit + (.06 - ${isCarom ? '.03075' : '.028575'}) * fov));
+    return { x: safe.left + safe.width / 2 + (portrait ? (${z}) : (${x})) * scale,
+      y: safe.top + safe.height / 2 + (portrait ? -(${x}) : (${z})) * scale, id: 2 };
   })()`);
   const dragPoint = (type, point, mobile) => mobile
     ? touch({ down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[type], type === 'up' ? [] : [point])
@@ -150,7 +147,8 @@ try {
     await writeFile(process.env.BILLIARDS_SCREENSHOT.replace(/\.png$/i, suffix + '.png'), Buffer.from(capture.data, 'base64'));
   };
   const newMatch = async (mode, practice = false) => {
-    await click('new-match');
+    if (await ev('document.body.classList.contains("at-lobby")')) await click('lobby-' + mode);
+    else { await click('pause'); await click('new-match'); }
     await ev('document.querySelector("#select-mode").value = ' + JSON.stringify(mode));
     if (practice) await click('training');
     else await ev('document.querySelector("#start-form").requestSubmit()');
@@ -220,13 +218,19 @@ try {
   await until(() => ev('!document.body.classList.contains("at-lobby")'), 'entered a match from the lobby');
   await until(() => ev('Boolean(document.querySelector("canvas"))'), 'WebGL canvas');
   await waitStatus('Chọn vị trí bi chủ');
+  assert.equal(await ev(`(() => {
+    const r = document.querySelector("canvas").getBoundingClientRect();
+    return document.querySelector("#lobby").hidden && !document.querySelector(".site-head,.titlebar,.rackbar") &&
+      r.left === 0 && r.top === 0 && r.width === innerWidth && r.height === innerHeight;
+  })()`), true);
   await screenshot('-high');
   await setting(930, 670, false);
-  await click('settings');
+  await openSettings();
   await ev('document.querySelector("#graphics").value = "low"');
   await click('save-prefs');
   await until(() => ev('window.innerWidth === 930 && !document.querySelector("dialog").open'), 'desktop viewport resized');
   await rendered();
+  await click('pause');
   const guideControl = await ev(`(() => {
     const r = document.querySelector('#guide').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -237,6 +241,7 @@ try {
     'trusted click opens Web Audio and decodes recordings');
   assert.equal(await ev('audioAudit.loopStarts + audioAudit.impactStarts'), 0);
   await click('guide');
+  await click('dialog-close');
   assert.equal(await cameraLabel(), 'Toàn bàn');
   assert.equal(await powerLocked(), true);
   const opening = await tablePoint(-.88, .01);
@@ -258,6 +263,7 @@ try {
   await screenshot('-kitchen');
   await click('place-confirm');
   await waitStatus('Lượt của bạn');
+  await click('camera');
   assert.equal(await cameraLabel(), 'Góc ngắm');
   assert.equal(await powerLocked(), false);
   await screenshot();
@@ -318,21 +324,22 @@ try {
     await rendered();
     const layout = await ev(`(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect();
-      const c = box('canvas'), slider = box('#power'), spin = box('#spin'),
+      const c = box('canvas'), safe = box('#table-frame'), slider = box('#power'), spin = box('#spin'),
         score = box('#scoreboard'), arena = box('#arena'), turn = box('.turn-note');
-      return { fit: c.left >= spin.right && c.right <= slider.left && c.top >= score.bottom &&
-        c.bottom <= turn.top && Math.abs(arena.height - innerHeight) < 2,
+      return { fit: safe.left >= spin.right && safe.right <= slider.left && safe.top >= score.bottom &&
+        safe.bottom <= turn.top && Math.abs(arena.height - innerHeight) < 2 &&
+        c.left === 0 && c.top === 0 && Math.abs(c.width - innerWidth) < 2 && Math.abs(c.height - innerHeight) < 2,
         rotate: getComputedStyle(document.querySelector('.rotate-guide')).display !== 'none' &&
-          box('.rotate-guide').bottom <= c.top,
+          box('.rotate-guide').bottom <= safe.top,
         scroll: document.documentElement.scrollHeight - innerHeight };
     })()`);
     assert.deepEqual(layout, { fit: true, rotate: width < height, scroll: 0 });
   }
-  await click('mobile-settings');
+  await openSettings();
   await ev('document.querySelector("#touch-sensitivity").value = "1.4"');
   await click('save-prefs');
   assert.equal(await ev('JSON.parse(localStorage.getItem("md-options-v1")).touchSensitivity'), 1.4);
-  await click('mobile-pause');
+  await click('pause');
   await click('pause-home');
   assert.equal(await ev('document.body.classList.contains("at-lobby")'), true);
   await click('lobby-shop');
@@ -344,7 +351,7 @@ try {
   await ev('document.querySelector("#shop-form").requestSubmit()');
   await click('lobby-resume');
   await waitStatus('Luyện tập');
-  assert.equal(await ev('document.querySelector("#mode-title").textContent'), 'Bida 3 băng');
+  assert.equal(await ev('document.querySelector("#arena").dataset.mode'), 'three');
   const point = (x, id) => ({ x, y: 194, id });
   await touch('touchStart', [point(340, 0)]);
   await touch('touchStart', [point(340, 0), point(450, 1)]);
@@ -380,17 +387,20 @@ try {
   console.log('Touch. Single release shot, running Web Audio, landscape emulation with software WebGL at ~' + sample.result.value + ' FPS.');
 
   await newMatch('libre', true);
-  assert.equal(await ev('document.querySelector("#mode-title").textContent'), 'Bida Libre');
-  await click('camera');
-  assert.equal(await cameraLabel(), 'Góc chéo');
+  assert.equal(await ev('document.querySelector("#arena").dataset.mode'), 'libre');
+  while (await cameraLabel() !== 'Toàn bàn') await click('camera');
   await click('camera');
   assert.equal(await cameraLabel(), 'Góc ngắm');
   await click('camera');
+  assert.equal(await cameraLabel(), 'Theo bi');
+  await click('camera');
   assert.equal(await cameraLabel(), 'Toàn bàn');
   await screenshot('-top');
+  await click('pause');
   await click('guide');
   assert.equal(await ev('document.querySelector("#guide").getAttribute("aria-pressed")'), 'false');
   await click('guide');
+  await click('dialog-close');
 
   const verifyAroundTable = async mobile => {
     const edgeX = 1.358, edgeZ = .648;
@@ -400,6 +410,7 @@ try {
       [0, .12],
     ];
     for (const [i, [x, z]] of spots.entries()) {
+      await click('pause');
       await click('practice-reset');
       await click('reposition');
       await waitStatus('Chọn vị trí bi chủ');
@@ -413,7 +424,7 @@ try {
       if (mobile) assert.equal(await ev('document.querySelector("#power").getBoundingClientRect().width'), 0);
       await click('place-confirm');
       assert.equal(await status(), 'Luyện tập', 'placement at ' + [x, z] + ' on ' + (mobile ? 'mobile' : 'desktop'));
-      assert.equal(await cameraLabel(), mobile ? 'Toàn bàn' : 'Góc ngắm');
+      assert.equal(await cameraLabel(), 'Toàn bàn');
       if ([0, 4, 8].includes(i)) await screenshot(`-${mobile ? 'touch' : 'mouse'}-${i}`);
     }
     console.log((mobile ? 'Mobile touch' : 'Desktop mouse') + '. Aim view after placing the cue ball by all four rails, all four corners and back at the center.');
@@ -427,7 +438,7 @@ try {
   await rendered();
   await verifyAroundTable(false);
   await newMatch('nine');
-  assert.equal(await ev('document.querySelector("#mode-title").textContent'), 'Bida lỗ 9 bi');
+  assert.equal(await ev('document.querySelector("#arena").dataset.mode'), 'nine');
   await click('place-confirm');
   assert.equal(await ev('document.querySelector("#target-label").textContent'), 'Bi mục tiêu · 1');
   await rendered();
@@ -482,7 +493,7 @@ try {
       await writeFile(join(destination, name + '.png'), Buffer.from(result.data, 'base64'));
     };
     const quality = async value => {
-      await click('settings');
+      await openSettings();
       await ev('document.querySelector("#graphics").value = ' + JSON.stringify(value));
       await click('save-prefs');
       await until(() => ev('!document.querySelector("dialog").open'), 'settings closed for screenshot');
@@ -495,14 +506,23 @@ try {
     await cdp('Page.navigate', { url: origin });
     await until(() => ev('!!document.querySelector("#lobby-eight").onclick && document.body.classList.contains("at-lobby")'), 'landscape lobby');
     await save('17-sanh-chinh-mobile');
+    if (mobileShots) {
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await setting(1280, 720, false);
+      await newMatch('eight');
+      await click('place-confirm');
+      await save('21-desktop-hud-toan-man-hinh');
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    }
     if (!mobileShots) {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
     await setting(1280, 800, false);
     await newMatch('eight');
     await click('place-confirm');
     await quality('high');
+    while (await cameraLabel() !== 'Góc ngắm') await click('camera');
     await save('01-pool-8-bi-goc-ngam');
-    await click('camera');
+    while (await cameraLabel() !== 'Toàn bàn') await click('camera');
     await save('02-pool-8-bi-toan-ban');
     await newMatch('eight', true);
     await rendered();
@@ -512,6 +532,7 @@ try {
     await waitStatus('Vị trí hợp lệ');
     await dragPoint('up', railPoint, false);
     await click('place-confirm');
+    while (await cameraLabel() !== 'Góc ngắm') await click('camera');
     assert.equal(await cameraLabel(), 'Góc ngắm');
     await save('08-ngam-sat-bang');
     const slider = await getSlider();
@@ -574,7 +595,7 @@ try {
       await save('13-sau-lo-dien-thoai-ngang');
     }
     assert.deepEqual(errors, []);
-    console.log('Captured ' + (pocketsOnly ? 4 : mobileShots ? 5 : 17) + ' WebGL screenshots in ' + destination);
+    console.log('Captured ' + (pocketsOnly ? 4 : mobileShots ? 6 : 17) + ' WebGL screenshots in ' + destination);
   }
 } finally {
   await galleryServer?.close();
