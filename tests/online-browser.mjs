@@ -80,7 +80,7 @@ try {
     await until(() => host.evaluate(`(async () => {
       const names = await caches.keys();
       const prefix = 'man-dat:' + new URL('./', location.href).pathname + ':';
-      return !!navigator.serviceWorker.controller && names.includes(prefix + 'shell-4') && !names.includes(prefix + 'shell-3') &&
+      return !!navigator.serviceWorker.controller && names.includes(prefix + 'shell-5') && !names.includes(prefix + 'shell-4') &&
         !names.includes(prefix + 'shell-1');
     })()`), 'current service worker shell');
   }

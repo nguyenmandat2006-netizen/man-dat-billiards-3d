@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CameraMotion, FollowFocus, type CameraSample } from './camera-motion.ts';
+import { CameraMotion, FollowCamera, FollowFocus, type CameraSample } from './camera-motion.ts';
 import { aimPoint, cueOpacity, cushionProximity } from './aim-view.ts';
 import type { Ball, Shot, Table } from './physics.ts';
 import { buildTableModel, tableFootprint } from './table-model.ts';
@@ -115,6 +115,7 @@ export class Scene {
   private camera = new T.PerspectiveCamera(42, 1, .025, 36);
   private readonly motion = new CameraMotion();
   private readonly followFocus = new FollowFocus();
+  private readonly followCamera = new FollowCamera();
   private readonly lookMatrix = new T.Matrix4();
   private readonly orientation = new T.Quaternion();
   private cameraSettled = true;
@@ -599,29 +600,16 @@ export class Scene {
       dest.set(0, fit, .0001);
       at.set(0, 0, 0);
     } else if (view === 'follow') {
-      if (changedView) this.followFocus.reset(cue);
-      this.followFocus.update(cue, balls, cameraDt, sample);
-      const { center, spread } = this.followFocus;
-      at.set(center.x * .29, .035, center.z * .29);
-      const widen = 1 + .16 * spread;
-      dest.set(-.73, 2.36, 1.05).multiplyScalar(widen).add(at);
+      if (changedView) {
+        this.followFocus.reset(cue);
+        this.followCamera.start(cue, shot.angle, this.camera.position, this.camera.quaternion);
+        this.motion.reset();
+      }
+      this.followFocus.update(cue, balls, t, cameraDt, sample);
+      this.followCamera.compose(this.followFocus.center, this.followFocus.spread, t, portrait, dest, at);
     }
 
-    const back = dest.clone().sub(at).normalize();
-    const up = framed && view !== 'aim' ? new T.Vector3(portrait ? 1 : 0, 0, portrait ? 0 : -1) : UP;
-    if (view === 'follow') {
-      // Fit the destination before smoothing so the frustum never pushes the live camera abruptly.
-      const right = up.clone().cross(back).normalize();
-      const vertical = back.clone().cross(right);
-      const p = new T.Vector3();
-      let extra = 0;
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, .06]) {
-        p.set(sx * this.capX, y, sz * this.capZ).sub(dest);
-        extra = Math.max(extra, p.dot(back) + Math.max(
-          Math.abs(p.dot(right)) / safeHorizontal, Math.abs(p.dot(vertical)) / safeVertical) * frameZoom);
-      }
-      dest.addScaledVector(back, extra);
-    }
+    const up = framed && view === 'top' ? new T.Vector3(portrait ? 1 : 0, 0, portrait ? 0 : -1) : UP;
 
     if (changedView) this.cameraSettled = false;
     this.cameraView = view;
@@ -632,6 +620,7 @@ export class Scene {
       this.camera.position.copy(dest);
       this.camera.quaternion.copy(this.orientation);
       this.cameraSettled = true;
+      if (view === 'follow') this.followCamera.finishEntry();
     } else if (view === 'aim' && this.cameraSettled) {
       // Live aiming responds immediately on-axis once the cinematic transition has settled.
       this.camera.position.lerp(dest, 1 - Math.exp(-cameraDt * 9));
@@ -641,8 +630,11 @@ export class Scene {
       this.camera.position.z = aligned.z;
       this.camera.quaternion.setFromRotationMatrix(this.lookMatrix.lookAt(this.camera.position, at, up));
     } else {
-      this.cameraSettled = this.motion.update(this.camera.position, this.camera.quaternion, dest, this.orientation, cameraDt);
-      if (this.cameraSettled) this.motion.reset();
+      const tracking = view === 'follow';
+      if (!tracking || !this.followCamera.enter(this.camera.position, this.camera.quaternion, dest, this.orientation, cameraDt)) {
+        this.cameraSettled = this.motion.update(this.camera.position, this.camera.quaternion, dest, this.orientation, cameraDt, tracking);
+        if (this.cameraSettled && !tracking) this.motion.reset();
+      }
     }
     const cueKey = [view, shot.angle, shot.side, shot.vertical, shot.elevation, showCue, guide, travel, called,
       placement?.valid, placement?.kitchen].join('|');

@@ -121,12 +121,17 @@ if (view === 'cabinet') {
   const footprint = tableFootprint(table);
   game.renderer.render = (_world, eye) => {
     eye.updateMatrixWorld();
-    const points = activeView === 'aim'
-      ? [new T.Vector3(sample.x, table.r, sample.z), new T.Vector3(sample.x + .75, table.r, sample.z)]
-      : [-footprint.x, footprint.x].flatMap(x => [-footprint.z, footprint.z].map(z => new T.Vector3(x, .054, z)));
+    const points = activeView === 'top'
+      ? [-footprint.x, footprint.x].flatMap(x => [-footprint.z, footprint.z].map(z => new T.Vector3(x, .054, z)))
+      : [new T.Vector3(sample.x, table.r, sample.z), new T.Vector3(sample.x + .32, table.r, sample.z)];
     if (activeView === 'aim') {
       cameraFramingVerified &&= eye.position.y < .95 && Math.abs(eye.position.z - sample.z) < 1e-6 &&
         Math.abs(eye.getWorldDirection(new T.Vector3()).z) < 1e-6;
+    }
+    if (activeView === 'follow') {
+      const facing = eye.getWorldDirection(new T.Vector3());
+      cameraFramingVerified &&= eye.position.y > 1.0 && eye.position.y < 1.37 &&
+        -facing.y > .48 && -facing.y < .65 && eye.position.length() < 2.25;
     }
     for (const point of points) {
       point.project(eye);

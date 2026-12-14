@@ -163,6 +163,90 @@ try {
   await until(() => ev('!!document.querySelector("#lobby-eight").onclick'), 'lobby ready');
   assert.equal(await ev('document.body.classList.contains("at-lobby")'), true);
   assert.equal(await ev('document.querySelector("canvas") === null'), true);
+  if (process.env.BILLIARDS_CAMERA_VIDEO_DIR) {
+    const destination = resolve(process.env.BILLIARDS_CAMERA_VIDEO_DIR);
+    await mkdir(destination, { recursive: true });
+    async function recordShot(mobile, power, name, nearPocket = false) {
+      await newMatch('eight', true);
+      await click('place-confirm');
+      if (nearPocket) {
+        await click('pause');
+        await click('practice-reset');
+        await click('reposition');
+        await rendered();
+        const point = await tablePoint(0, .33);
+        await checkDrag(point, point, mobile, 'Vị trí hợp lệ');
+        await dragPoint('up', point, mobile);
+        await click('place-confirm');
+        const turns = Math.round((Math.PI / 2 - Math.atan2(-.33, .635)) / .012);
+        await ev(`(() => {
+          const canvas = document.querySelector('canvas');
+          for (let i = 0; i < ${turns}; i++) canvas.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft'}));
+          window.pocketImpact = false;
+          const start = AudioBufferSourceNode.prototype.start;
+          AudioBufferSourceNode.prototype.start = function (...args) {
+            if (this.buffer?.duration > .18) window.pocketImpact = true;
+            return start.apply(this, args);
+          };
+        })()`);
+      }
+      await until(() => ev('document.querySelector("#power").getAttribute("aria-disabled") === "false"'), 'power unlocked');
+      await delay(750);
+      await ev(`(() => {
+        const stream = document.querySelector('canvas').captureStream(30);
+        const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 2600000 });
+        const chunks = [];
+        window.stopCameraRecording = () => new Promise(resolve => {
+          recorder.onstop = () => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.readAsDataURL(new Blob(chunks, {type: 'video/webm'}));
+            stream.getTracks().forEach(track => track.stop());
+          };
+          recorder.stop();
+        });
+        recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+        recorder.start();
+      })()`);
+      await delay(450);
+      const slider = await getSlider();
+      const pull = nearPocket ? slider.h * power : power === 1 ? slider.h + 1 : 11;
+      const y = slider.y + pull;
+      if (mobile) {
+        await touch('touchStart', [{ x: slider.x, y: slider.y, id: 2 }]);
+        await touch('touchMove', [{ x: slider.x, y, id: 2 }]);
+      } else {
+        await mouse('mousePressed', slider.x, slider.y);
+        await mouse('mouseMoved', slider.x, y);
+      }
+      await until(async () => power === 1 ? (await percent()) === 100 : (await percent()) > 0, 'requested shot power');
+      if (mobile) await touch('touchEnd', []);
+      else await mouse('mouseReleased', slider.x, y);
+      await waitStatus('Bi đang lăn');
+      assert.equal(await cameraLabel(), 'Theo bi');
+      if (nearPocket) await until(() => ev('window.pocketImpact'), 'cue ball entered the side pocket');
+      await delay(power === 1 ? 3600 : 2300);
+      const capture = await cdp('Runtime.evaluate', {
+        expression: 'window.stopCameraRecording()', returnByValue: true, awaitPromise: true,
+      });
+      assert.equal(typeof capture.result.value, 'string');
+      const bytes = Buffer.from(capture.result.value, 'base64');
+      assert.ok(bytes.length > 16000, 'recorded WebM contains gameplay');
+      await writeFile(join(destination, name + '.webm'), bytes);
+      await waitStatus('Luyện tập', 45000);
+      assert.equal(await cameraLabel(), 'Góc ngắm');
+    }
+    await setting(900, 540, false);
+    await recordShot(false, 1, 'may-tinh-de-ba');
+    await recordShot(false, .05, 'may-tinh-danh-nhe');
+    await setting(667, 375, true);
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await recordShot(true, 1, 'dien-thoai-de-ba');
+    await recordShot(true, .05, 'dien-thoai-danh-nhe');
+    if (process.env.BILLIARDS_NEAR_POCKET_SHOT === '1') await recordShot(true, .25, 'dien-thoai-bi-gan-lo', true);
+    assert.deepEqual(errors, []);
+    console.log('Recorded full-power and light shots, with return to aiming, on desktop and mobile.');
+  } else {
   browserChecks: {
   if (process.env.BILLIARDS_VISUALS_ONLY === '1') break browserChecks;
   await ev(`(() => {
@@ -643,6 +727,7 @@ try {
     }
     assert.deepEqual(errors, []);
     console.log('Captured ' + (pocketsOnly ? 4 : mobileShots ? 6 : 19) + ' WebGL screenshots in ' + destination);
+  }
   }
 } finally {
   await galleryServer?.close();
